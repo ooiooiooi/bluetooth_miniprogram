@@ -208,7 +208,7 @@ Page({
     if (bleStatus.connected && this.data.pendingSync && !this.data.autoSyncTriggered) {
       this.setData({ autoSyncTriggered: true })
       setTimeout(() => {
-        this.syncToDevice()
+        this.syncToDevice({ silent: true })
       }, 60)
     }
   },
@@ -255,54 +255,82 @@ Page({
     }
   },
 
-  async syncToDevice() {
+  async syncToDevice(options = {}) {
+    const { silent = false } = options
     if (this.data.actionBusy) {
       return
     }
 
     if (!ble.getBleStatus().connected) {
-      this.showPageFeedback({
-        tone: 'warn',
-        title: '请先连接蓝牙设备',
-        detail: '连接成功后，才能同步语音模块配置。'
-      })
+      if (!silent) {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '请先连接蓝牙设备',
+          detail: '连接成功后，才能同步语音模块配置。'
+        })
+      }
       return
     }
 
     const template = this.data.voiceTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId)
-    const content = this.getValidatedVoiceContent() || this.data.customVoiceContent || ''
+    const content = silent
+      ? ((this.data.customVoiceContent || '').trim().slice(0, VOICE_CONTENT_LIMIT))
+      : (this.getValidatedVoiceContent() || '')
     const enabled = !!this.data.speaker.moduleEnabled
     const volume = this.data.speaker.volume
     const rules = Object.assign({}, this.data.voiceRules)
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('voiceModule', { enabled })
-      await ble.sendCommand('speakerVolume', { volume })
-      await Promise.all(Object.keys(rules).map((ruleKey) => {
-        return ble.sendCommand('voiceRule', {
-          ruleKey,
-          enabled: !!rules[ruleKey]
-        })
-      }))
-      if (template) {
-        await ble.sendCommand('speakerTemplate', {
-          templateId: template.id,
-          templateName: template.name
-        })
-      }
-      if (content) {
-        await ble.sendCommand('voiceContent', {
-          content,
-          templateName: template ? template.name : '自定义播报'
-        })
-      }
-      this.showPageFeedback({
-        tone: 'success',
-        title: '配置已同步',
-        detail: '当前语音模板、规则与模块配置已同步到设备。'
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('voiceModule', { enabled })
+        await ble.sendCommand('speakerVolume', { volume })
+        await Promise.all(Object.keys(rules).map((ruleKey) => {
+          return ble.sendCommand('voiceRule', {
+            ruleKey,
+            enabled: !!rules[ruleKey]
+          })
+        }))
+        if (template) {
+          await ble.sendCommand('speakerTemplate', {
+            templateId: template.id,
+            templateName: template.name
+          })
+        }
+        if (content) {
+          await ble.sendCommand('voiceContent', {
+            content,
+            templateName: template ? template.name : '自定义播报'
+          })
+        }
       })
       this.setData({ pendingSync: false })
-    })
+      if (silent) {
+        wx.showToast({
+          title: '已自动同步',
+          icon: 'none'
+        })
+      } else {
+        this.showPageFeedback({
+          tone: 'success',
+          title: '配置已同步',
+          detail: '当前语音模板、规则与模块配置已同步到设备。'
+        })
+      }
+    } catch (error) {
+      this.setData({ pendingSync: true })
+      if (silent) {
+        wx.showToast({
+          title: '自动同步失败',
+          icon: 'none'
+        })
+      } else {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '同步失败',
+          detail: '请检查蓝牙连接状态后重试。'
+        })
+      }
+    }
     this.refreshPageState()
   },
 

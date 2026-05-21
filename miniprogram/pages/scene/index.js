@@ -471,7 +471,7 @@ Page({
     if (bleStatus.connected && this.data.pendingSync && !this.data.autoSyncTriggered) {
       this.setData({ autoSyncTriggered: true })
       setTimeout(() => {
-        this.syncToDevice()
+        this.syncToDevice({ silent: true })
       }, 60)
     }
   },
@@ -495,17 +495,20 @@ Page({
     }
   },
 
-  async syncToDevice() {
+  async syncToDevice(options = {}) {
+    const { silent = false } = options
     if (this.data.actionBusy) {
       return
     }
 
     if (!ble.getBleStatus().connected) {
-      this.showPageFeedback({
-        tone: 'warn',
-        title: '请先连接蓝牙设备',
-        detail: '连接成功后，才能同步灯效与联动配置。'
-      })
+      if (!silent) {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '请先连接蓝牙设备',
+          detail: '连接成功后，才能同步灯效与联动配置。'
+        })
+      }
       return
     }
 
@@ -515,23 +518,46 @@ Page({
     const brightness = this.data.brightnessPreview
     const smartLinkage = normalizeSmartLinkage(this.data.smartLinkage)
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('ambientSwitch', { enabled })
-      await ble.sendCommand('ambientColor', { color })
-      await ble.sendCommand('ambientMode', {
-        mode,
-        color,
-        brightness
-      })
-      await ble.sendCommand('ambientBrightness', { brightness })
-      await ble.sendCommand('ambientLinkage', { smartLinkage })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '配置已同步',
-        detail: '当前灯效与联动配置已同步到设备。'
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('ambientSwitch', { enabled })
+        await ble.sendCommand('ambientColor', { color })
+        await ble.sendCommand('ambientMode', {
+          mode,
+          color,
+          brightness
+        })
+        await ble.sendCommand('ambientBrightness', { brightness })
+        await ble.sendCommand('ambientLinkage', { smartLinkage })
       })
       this.setData({ pendingSync: false })
-    })
+      if (silent) {
+        wx.showToast({
+          title: '已自动同步',
+          icon: 'none'
+        })
+      } else {
+        this.showPageFeedback({
+          tone: 'success',
+          title: '配置已同步',
+          detail: '当前灯效与联动配置已同步到设备。'
+        })
+      }
+    } catch (error) {
+      this.setData({ pendingSync: true })
+      if (silent) {
+        wx.showToast({
+          title: '自动同步失败',
+          icon: 'none'
+        })
+      } else {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '同步失败',
+          detail: '请检查蓝牙连接状态后重试。'
+        })
+      }
+    }
     this.refreshPageState()
   },
 
