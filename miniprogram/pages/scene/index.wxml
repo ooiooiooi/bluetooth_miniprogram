@@ -17,6 +17,7 @@
     <view class="page-hero__status">
       <view class="badge {{connection.stage === '蓝牙未连接' ? 'badge--warn' : ''}}">{{connection.stage}}</view>
       <button wx:if="{{connection.stage === '蓝牙未连接'}}" class="ghost-button scene-hero__connect-btn" bindtap="openDeviceManager">去连接</button>
+      <button wx:if="{{connection.stage !== '蓝牙未连接' && pendingSync}}" class="ghost-button scene-hero__connect-btn" bindtap="syncToDevice" disabled="{{actionBusy}}">同步到设备</button>
     </view>
 
     <!-- 状态切换胶囊 -->

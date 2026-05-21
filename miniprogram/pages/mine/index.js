@@ -116,6 +116,7 @@ Page({
     },
     bleConnected: false,
     actionBusy: false,
+    pendingSync: false,
     feedback: {
       visible: false,
       tone: 'info',
@@ -246,6 +247,57 @@ Page({
     }
   },
 
+  async syncToDevice() {
+    if (this.data.actionBusy) {
+      return
+    }
+
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先连接蓝牙设备',
+        detail: '连接成功后，才能同步语音模块配置。'
+      })
+      return
+    }
+
+    const template = this.data.voiceTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId)
+    const content = this.getValidatedVoiceContent() || this.data.customVoiceContent || ''
+    const enabled = !!this.data.speaker.moduleEnabled
+    const volume = this.data.speaker.volume
+    const rules = Object.assign({}, this.data.voiceRules)
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('voiceModule', { enabled })
+      await ble.sendCommand('speakerVolume', { volume })
+      await Promise.all(Object.keys(rules).map((ruleKey) => {
+        return ble.sendCommand('voiceRule', {
+          ruleKey,
+          enabled: !!rules[ruleKey]
+        })
+      }))
+      if (template) {
+        await ble.sendCommand('speakerTemplate', {
+          templateId: template.id,
+          templateName: template.name
+        })
+      }
+      if (content) {
+        await ble.sendCommand('voiceContent', {
+          content,
+          templateName: template ? template.name : '自定义播报'
+        })
+      }
+      this.showPageFeedback({
+        tone: 'success',
+        title: '配置已同步',
+        detail: '当前语音模板、规则与模块配置已同步到设备。'
+      })
+      this.setData({ pendingSync: false })
+    })
+    this.refreshPageState()
+  },
+
   withActionBusy(task) {
     if (this.data.actionBusy) {
       return Promise.resolve()
@@ -290,6 +342,7 @@ Page({
       'speaker.recent': template.name
     })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '播报模板已保存',
@@ -312,6 +365,7 @@ Page({
         title: '播报模板已切换',
         detail: '后续播报会按当前模板和内容执行。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -362,6 +416,7 @@ Page({
         title: '播报内容已写入',
         detail: '控制模块会使用这条内容进行语音播报。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -438,6 +493,7 @@ Page({
       [`voiceRules.${rule}`]: enabled
     })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '规则配置已保存',
@@ -456,6 +512,7 @@ Page({
         title: enabled ? '规则已开启' : '规则已关闭',
         detail: '事件播报规则已同步到控制模块。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -473,6 +530,7 @@ Page({
       'speaker.moduleEnabled': enabled
     })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '语音模块配置已保存',
@@ -488,6 +546,7 @@ Page({
         title: enabled ? '语音模块已开启' : '语音模块已关闭',
         detail: '开门、关门等事件是否播报会受这个开关影响。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -506,6 +565,7 @@ Page({
       'speaker.volume': nextVolume
     })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '播报音量已保存',
@@ -521,6 +581,7 @@ Page({
         title: '播报音量已更新',
         detail: `后续播报和提示音会按 ${nextVolume}% 音量执行。`
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },

@@ -16,6 +16,7 @@
     <view class="page-hero__status">
       <view class="badge {{bleConnected ? '' : 'badge--warn'}}">{{connection.stage}}</view>
       <button wx:if="{{!bleConnected}}" class="ghost-button voice-hero__connect-btn" bindtap="openDeviceManager">去连接</button>
+      <button wx:if="{{bleConnected && pendingSync}}" class="ghost-button voice-hero__connect-btn" bindtap="syncToDevice" disabled="{{actionBusy}}">同步到设备</button>
     </view>
     <view class="page-hero__meta">
       <text>{{connection.notify}}</text>

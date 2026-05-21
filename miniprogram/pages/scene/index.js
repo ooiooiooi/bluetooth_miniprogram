@@ -273,6 +273,7 @@ Page({
     brightnessPreview: 80,
     isAdjustingBrightness: false,
     actionBusy: false,
+    pendingSync: false,
     selectedColorOption: AMBIENT_COLOR_OPTIONS[0],
     customColor: {
       red: 116,
@@ -486,6 +487,46 @@ Page({
     }
   },
 
+  async syncToDevice() {
+    if (this.data.actionBusy) {
+      return
+    }
+
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先连接蓝牙设备',
+        detail: '连接成功后，才能同步灯效与联动配置。'
+      })
+      return
+    }
+
+    const enabled = !!this.data.ambient.enabled
+    const mode = this.data.ambient.mode
+    const color = this.data.ambient.color
+    const brightness = this.data.brightnessPreview
+    const smartLinkage = normalizeSmartLinkage(this.data.smartLinkage)
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('ambientSwitch', { enabled })
+      await ble.sendCommand('ambientColor', { color })
+      await ble.sendCommand('ambientMode', {
+        mode,
+        color,
+        brightness
+      })
+      await ble.sendCommand('ambientBrightness', { brightness })
+      await ble.sendCommand('ambientLinkage', { smartLinkage })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '配置已同步',
+        detail: '当前灯效与联动配置已同步到设备。'
+      })
+      this.setData({ pendingSync: false })
+    })
+    this.refreshPageState()
+  },
+
   withActionBusy(task) {
     if (this.data.actionBusy) {
       return Promise.resolve()
@@ -530,6 +571,7 @@ Page({
     this.setData({ selectedMode: mode })
     app.updateSceneCenter({ ambientMode: mode })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '灯效模式已保存',
@@ -549,6 +591,7 @@ Page({
         title: '灯效模式已切换',
         detail: '首页与场景页会同步更新当前灯效状态。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -566,6 +609,7 @@ Page({
     })
     app.updateSceneCenter({ selectedColor: color })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '氛围灯颜色已保存',
@@ -581,6 +625,7 @@ Page({
         title: '氛围灯颜色已更新',
         detail: `${color} 已写入当前氛围灯颜色。`
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -604,6 +649,7 @@ Page({
     })
 
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '自定义颜色已保存',
@@ -627,6 +673,7 @@ Page({
         title: '自定义颜色已写入',
         detail: `${customColor.hex} 已写入当前氛围灯状态。`
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -661,6 +708,7 @@ Page({
     getApp().updateSceneCenter({ ambientBrightness: brightness })
 
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: '亮度配置已保存',
@@ -676,6 +724,7 @@ Page({
         title: '氛围灯亮度已更新',
         detail: `${brightness}% 已写入当前氛围灯亮度。`
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -693,6 +742,7 @@ Page({
       'ambient.enabled': nextEnabled
     })
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: nextEnabled ? '氛围灯已设为开启' : '氛围灯已设为关闭',
@@ -710,6 +760,7 @@ Page({
         title: nextEnabled ? '氛围灯已开启' : '氛围灯已关闭',
         detail: '颜色、亮度和模式配置会继续保留。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
@@ -728,6 +779,7 @@ Page({
     })
 
     if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true })
       this.showPageFeedback({
         tone: 'info',
         title: feedbackOptions.offlineTitle || '联动配置已保存',
@@ -743,6 +795,7 @@ Page({
         title: feedbackOptions.title || '智能联动已同步',
         detail: feedbackOptions.detail || '联动规则已下发到设备配置。'
       })
+      this.setData({ pendingSync: false })
     })
     this.refreshPageState()
   },
