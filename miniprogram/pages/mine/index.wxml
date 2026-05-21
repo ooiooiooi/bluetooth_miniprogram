@@ -63,28 +63,6 @@
         <button class="primary-button" data-step="10" bindtap="adjustSpeakerVolume" disabled="{{actionBusy}}">+10</button>
       </view>
     </view>
-
-    <view class="voice-runtime-grid">
-      <view class="voice-runtime-item">
-        <text class="voice-runtime-item__label">当前模式</text>
-        <text class="voice-runtime-item__value">{{broadcast.activeMode}}</text>
-      </view>
-      <view class="voice-runtime-item">
-        <text class="voice-runtime-item__label">外放内容</text>
-        <text class="voice-runtime-item__value">{{broadcast.currentSound}}</text>
-      </view>
-      <view class="voice-runtime-item">
-        <text class="voice-runtime-item__label">播放器</text>
-        <text class="voice-runtime-item__value">{{broadcast.playerName}}</text>
-      </view>
-      <view class="voice-runtime-item voice-runtime-item--wide">
-        <text class="voice-runtime-item__label">快捷操作</text>
-        <view class="voice-runtime-item__actions">
-          <button class="ghost-button voice-runtime-item__button" bindtap="bindKaraokePlayer">{{broadcast.playerName === '未绑定播放器' ? '绑定播放器' : '解除绑定'}}</button>
-          <button class="ghost-button voice-runtime-item__button" bindtap="startLiveBroadcast" disabled="{{actionBusy}}">开始实时播报</button>
-        </view>
-      </view>
-    </view>
   </view>
 
   <view class="voice-section list-card panel">
