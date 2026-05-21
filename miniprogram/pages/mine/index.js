@@ -117,6 +117,7 @@ Page({
     bleConnected: false,
     actionBusy: false,
     pendingSync: false,
+    autoSyncTriggered: false,
     feedback: {
       visible: false,
       tone: 'info',
@@ -203,6 +204,13 @@ Page({
       bleConnected: !!bleStatus.connected,
       nearbyDeviceCount: discoveredDevices.length
     })
+
+    if (bleStatus.connected && this.data.pendingSync && !this.data.autoSyncTriggered) {
+      this.setData({ autoSyncTriggered: true })
+      setTimeout(() => {
+        this.syncToDevice()
+      }, 60)
+    }
   },
 
   getValidatedVoiceContent() {
@@ -342,7 +350,7 @@ Page({
       'speaker.recent': template.name
     })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '播报模板已保存',
@@ -493,7 +501,7 @@ Page({
       [`voiceRules.${rule}`]: enabled
     })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '规则配置已保存',
@@ -530,7 +538,7 @@ Page({
       'speaker.moduleEnabled': enabled
     })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '语音模块配置已保存',
@@ -565,7 +573,7 @@ Page({
       'speaker.volume': nextVolume
     })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '播报音量已保存',

@@ -274,6 +274,7 @@ Page({
     isAdjustingBrightness: false,
     actionBusy: false,
     pendingSync: false,
+    autoSyncTriggered: false,
     selectedColorOption: AMBIENT_COLOR_OPTIONS[0],
     customColor: {
       red: 116,
@@ -466,6 +467,13 @@ Page({
       'connection.notify': bleStatus.notifyEnabled ? '通知已订阅' : '通知未开启',
       health: ble.getConnectionHealth()
     })
+
+    if (bleStatus.connected && this.data.pendingSync && !this.data.autoSyncTriggered) {
+      this.setData({ autoSyncTriggered: true })
+      setTimeout(() => {
+        this.syncToDevice()
+      }, 60)
+    }
   },
 
   ensureConnected() {
@@ -571,7 +579,7 @@ Page({
     this.setData({ selectedMode: mode })
     app.updateSceneCenter({ ambientMode: mode })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '灯效模式已保存',
@@ -609,7 +617,7 @@ Page({
     })
     app.updateSceneCenter({ selectedColor: color })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '氛围灯颜色已保存',
@@ -649,7 +657,7 @@ Page({
     })
 
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '自定义颜色已保存',
@@ -708,7 +716,7 @@ Page({
     getApp().updateSceneCenter({ ambientBrightness: brightness })
 
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: '亮度配置已保存',
@@ -742,7 +750,7 @@ Page({
       'ambient.enabled': nextEnabled
     })
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: nextEnabled ? '氛围灯已设为开启' : '氛围灯已设为关闭',
@@ -779,7 +787,7 @@ Page({
     })
 
     if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true })
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
         title: feedbackOptions.offlineTitle || '联动配置已保存',
