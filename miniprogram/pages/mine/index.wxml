@@ -23,24 +23,6 @@
       <text>{{speaker.status}}</text>
       <text>附近 {{nearbyDeviceCount}} 个设备</text>
     </view>
-    <view class="voice-hero__summary">
-      <view class="voice-hero__summary-item">
-        <text class="voice-hero__summary-label">模板</text>
-        <text class="voice-hero__summary-value">{{speaker.recent}}</text>
-      </view>
-      <view class="voice-hero__summary-item">
-        <text class="voice-hero__summary-label">音量</text>
-        <text class="voice-hero__summary-value">{{speaker.volume}}%</text>
-      </view>
-      <view class="voice-hero__summary-item">
-        <text class="voice-hero__summary-label">模块</text>
-        <text class="voice-hero__summary-value">{{speaker.moduleEnabled ? '已开启' : '已关闭'}}</text>
-      </view>
-      <view class="voice-hero__summary-item">
-        <text class="voice-hero__summary-label">模式</text>
-        <text class="voice-hero__summary-value">{{broadcast.activeMode}}</text>
-      </view>
-    </view>
   </view>
 
   <view class="voice-section list-card panel">
