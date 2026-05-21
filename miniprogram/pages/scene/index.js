@@ -87,6 +87,13 @@ function buildCustomColor(input = {}) {
   }
 }
 
+function getColorActionText(colorName, previousText = '当前颜色') {
+  if (previousText && previousText !== '当前颜色') {
+    return previousText
+  }
+  return `${colorName}`.indexOf('#') === 0 ? '已写入颜色' : '已选择颜色'
+}
+
 function normalizeFeedback(feedback = {}) {
   const tone = feedback.tone || 'info'
   return {
@@ -254,6 +261,8 @@ Page({
     brightnessMarks: BRIGHTNESS_MARKS,
     selectedMode: '呼吸渐变',
     selectedColor: '冰蓝',
+    selectedColorLabel: '冰蓝',
+    colorActionText: '当前颜色',
     feedback: {
       visible: false,
       tone: 'info',
@@ -316,6 +325,7 @@ Page({
       selectedMode,
       selectedColor,
       selectedColorLabel: this.getColorLabel(selectedColor, customColor),
+      colorActionText: getColorActionText(selectedColor, this.data.colorActionText),
       selectedColorOption: this.findColorOption(selectedColor, customColor),
       customColor,
       customColorStyle: this.buildCustomColorStyle(customColor),
@@ -663,6 +673,7 @@ Page({
     this.setData({
       selectedColor: color,
       selectedColorLabel: this.getColorLabel(color),
+      colorActionText: '已选择颜色',
       selectedColorOption: this.findColorOption(color),
       'ambient.color': color
     })
@@ -699,6 +710,7 @@ Page({
       customColorStyle: this.buildCustomColorStyle(customColor),
       selectedColor: customColor.hex,
       selectedColorLabel: this.getColorLabel(customColor.hex, customColor),
+      colorActionText: '已写入颜色',
       selectedColorOption: this.findColorOption(customColor.hex, customColor),
       'ambient.color': customColor.hex
     })

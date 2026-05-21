@@ -25,8 +25,8 @@
       <view class="hero-capsule__info">
         <view class="hero-capsule__dot" style="background: {{selectedColorOption.hex}}; box-shadow: 0 0 12rpx {{selectedColorOption.glow}}"></view>
         <view class="hero-capsule__text">
-          <text class="hero-capsule__state">{{ambient.enabled ? '灯效已开启' : '灯效已关闭'}}</text>
-          <text class="hero-capsule__color">{{ambient.color}}</text>
+          <text class="hero-capsule__state">{{colorActionText}} · {{ambient.enabled ? '灯效已开启' : '灯效已关闭'}}</text>
+          <text class="hero-capsule__color">{{selectedColorLabel}}</text>
         </view>
       </view>
       <view class="hero-capsule__toggle {{actionBusy ? 'hero-capsule__toggle--disabled' : ''}}" bindtap="toggleAmbient">
