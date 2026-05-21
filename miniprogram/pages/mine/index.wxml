@@ -204,23 +204,4 @@
       </block>
     </view>
   </view>
-
-  <view class="voice-section list-card panel">
-    <view class="section-title">
-      <text>控制模块</text>
-      <text>{{speaker.moduleEnabled ? '已开启' : '已关闭'}}</text>
-    </view>
-    <view class="list-card__ribbon">
-      <text class="list-card__ribbon-text">{{connection.adapter}}</text>
-      <text class="list-card__ribbon-dot"></text>
-    </view>
-    <view class="setting-card">
-      <view>
-        <text class="voice-item__tag">控制模块</text>
-        <text class="setting-card__title">语音外放模块</text>
-        <text class="setting-card__meta">{{connection.adapter}} · {{nearbyDeviceCount}} 个附近设备</text>
-      </view>
-      <button class="ghost-button setting-card__button" bindtap="toggleVoiceModule" disabled="{{actionBusy}}">{{speaker.moduleEnabled ? '关闭模块' : '开启模块'}}</button>
-    </view>
-  </view>
 </view>

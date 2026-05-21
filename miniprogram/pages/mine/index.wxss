@@ -531,46 +531,6 @@
   box-sizing: border-box;
 }
 
-.setting-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 116rpx;
-  gap: 16rpx;
-  align-items: center;
-  margin-top: 20rpx;
-  padding: 20rpx;
-  border-radius: 24rpx;
-  background:
-    radial-gradient(circle at right top, rgba(95, 214, 197, 0.08), transparent 40%),
-    linear-gradient(180deg, #ffffff, #f8fbff);
-  border: 1rpx solid rgba(230, 235, 245, 0.96);
-  box-shadow:
-    0 12rpx 22rpx rgba(88, 110, 154, 0.03),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.82);
-}
-
-.setting-card__title {
-  display: block;
-  color: #172033;
-  font-size: 26rpx;
-  font-weight: 700;
-  margin-top: 12rpx;
-}
-
-.setting-card__meta {
-  display: block;
-  margin-top: 8rpx;
-  color: #8a96a8;
-  font-size: 20rpx;
-  line-height: 1.5;
-}
-
-.setting-card__button {
-  width: 100%;
-  height: 64rpx;
-  font-size: 23rpx;
-  box-sizing: border-box;
-}
-
 @media (max-width: 360px) {
   .voice-action-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -581,7 +541,6 @@
   .template-card,
   .rule-card,
   .drive-item,
-  .setting-card,
   .volume-panel {
     grid-template-columns: minmax(0, 1fr);
   }
