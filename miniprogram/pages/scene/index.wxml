@@ -1,0 +1,256 @@
+<view class="view-page scene-page">
+  <view class="top-safe"></view>
+
+  <view wx:if="{{feedback.visible}}" class="feedback-banner feedback-banner--{{feedback.tone}}">
+    <view>
+      <text class="feedback-banner__title">{{feedback.title}}</text>
+      <text class="feedback-banner__detail">{{feedback.detail}}</text>
+    </view>
+    <text class="feedback-banner__tag">{{feedback.tag}}</text>
+  </view>
+
+  <view class="scene-hero panel page-hero">
+    <text class="page-hero__eyebrow">Light Module</text>
+    <text class="page-hero__title">氛围灯</text>
+    <text class="page-hero__desc">管理灯光颜色、模式亮度与联动配置。</text>
+
+    <view class="page-hero__status">
+      <view class="badge {{connection.stage === '蓝牙未连接' ? 'badge--warn' : ''}}">{{connection.stage}}</view>
+      <button wx:if="{{connection.stage === '蓝牙未连接'}}" class="ghost-button scene-hero__connect-btn" bindtap="openDeviceManager">去连接</button>
+    </view>
+
+    <!-- 状态切换胶囊 -->
+    <view class="hero-capsule">
+      <view class="hero-capsule__info">
+        <view class="hero-capsule__dot" style="background: {{selectedColorOption.hex}}; box-shadow: 0 0 12rpx {{selectedColorOption.glow}}"></view>
+        <view class="hero-capsule__text">
+          <text class="hero-capsule__state">{{ambient.enabled ? '灯效已开启' : '灯效已关闭'}}</text>
+          <text class="hero-capsule__color">{{ambient.color}}</text>
+        </view>
+      </view>
+      <view class="hero-capsule__toggle {{actionBusy ? 'hero-capsule__toggle--disabled' : ''}}" bindtap="toggleAmbient">
+        <text>{{actionBusy ? '处理中...' : (ambient.enabled ? '关闭灯效' : '开启灯效')}}</text>
+      </view>
+    </view>
+
+    <view class="hero-brightness">
+      <view class="hero-brightness__head">
+        <text class="hero-brightness__label">主控亮度</text>
+        <text class="hero-brightness__value">{{brightnessPreview}}%</text>
+      </view>
+      <slider
+        class="hero-brightness__slider"
+        min="10"
+        max="100"
+        step="5"
+        value="{{brightnessPreview}}"
+        activeColor="{{selectedColorOption.hex}}"
+        backgroundColor="rgba(220, 228, 241, 0.76)"
+        block-color="{{selectedColorOption.hex}}"
+        block-size="28"
+        bindchanging="previewBrightness"
+        bindchange="commitBrightness"
+      />
+      <view class="hero-brightness__marks">
+        <block wx:for="{{brightnessMarks}}" wx:key="value">
+          <view
+            class="hero-brightness__mark {{brightnessPreview === item.value ? 'hero-brightness__mark--active' : ''}}"
+            data-value="{{item.value}}"
+            bindtap="selectBrightnessPreset"
+          >
+            {{item.label}}
+          </view>
+        </block>
+      </view>
+    </view>
+  </view>
+
+  <view class="custom-color-panel">
+    <view class="custom-color-panel__head">
+      <view class="custom-color-preview" style="{{customColorStyle}}"></view>
+      <view class="custom-color-meta">
+        <text class="scene-item__tag">自定义颜色</text>
+        <text class="custom-color-title">自定义调色板</text>
+        <text class="custom-color-hex">{{customColor.hex}}</text>
+      </view>
+    </view>
+
+    <view class="rgb-sliders">
+      <view class="rgb-row">
+        <text class="rgb-label rgb-label--r">R</text>
+        <slider class="rgb-slider" min="0" max="255" value="{{customColor.red}}" data-channel="red" bindchanging="updateCustomColor" bindchange="updateCustomColor" activeColor="#ff5959" backgroundColor="rgba(255, 89, 89, 0.15)" block-color="#ff5959" block-size="20"/>
+        <text class="rgb-value">{{customColor.red}}</text>
+      </view>
+      <view class="rgb-row">
+        <text class="rgb-label rgb-label--g">G</text>
+        <slider class="rgb-slider" min="0" max="255" value="{{customColor.green}}" data-channel="green" bindchanging="updateCustomColor" bindchange="updateCustomColor" activeColor="#10c469" backgroundColor="rgba(16, 196, 105, 0.15)" block-color="#10c469" block-size="20"/>
+        <text class="rgb-value">{{customColor.green}}</text>
+      </view>
+      <view class="rgb-row">
+        <text class="rgb-label rgb-label--b">B</text>
+        <slider class="rgb-slider" min="0" max="255" value="{{customColor.blue}}" data-channel="blue" bindchanging="updateCustomColor" bindchange="updateCustomColor" activeColor="#3875ff" backgroundColor="rgba(56, 117, 255, 0.15)" block-color="#3875ff" block-size="20"/>
+        <text class="rgb-value">{{customColor.blue}}</text>
+      </view>
+    </view>
+
+    <button class="primary-button custom-color-btn" bindtap="applyCustomColor" disabled="{{actionBusy}}">{{actionBusy ? '处理中...' : '写入颜色'}}</button>
+  </view>
+
+
+  <view class="color-card panel {{ambient.enabled ? 'color-card--active' : ''}}">
+
+    <view class="section-title">
+      <text>颜色选择</text>
+      <text>当前 {{ambient.color}}</text>
+    </view>
+
+    <view class="color-palette">
+      <block wx:for="{{ambientColors}}" wx:key="name">
+        <view
+          class="color-swatch {{selectedColor === item.name ? 'color-swatch--active' : ''}}"
+          data-color="{{item.name}}"
+          bindtap="selectColor"
+        >
+          <view class="color-swatch__head">
+            <view class="color-swatch__dot" style="background: linear-gradient(135deg, {{item.hex}}, rgba(255,255,255,0.92)); box-shadow: 0 0 0 8rpx {{item.glow}};"></view>
+            <text wx:if="{{selectedColor === item.name}}" class="color-swatch__tag">当前</text>
+          </view>
+          <text class="color-swatch__name">{{item.name}}</text>
+          <text class="color-swatch__desc">{{item.desc}}</text>
+        </view>
+      </block>
+    </view>
+
+
+  </view>
+
+  <view class="mode-card panel {{ambient.enabled ? 'mode-card--active' : ''}}">
+    <view class="section-title">
+      <text>模式配置</text>
+      <text>{{ambient.mode}}</text>
+    </view>
+    <view class="mode-grid">
+      <block wx:for="{{lightModes}}" wx:key="*this">
+        <view
+          class="mode-chip {{selectedMode === item ? 'mode-chip--active' : ''}} {{actionBusy ? 'mode-chip--disabled' : ''}}"
+          data-mode="{{item}}"
+          bindtap="selectMode"
+        >
+          {{item}}
+        </view>
+      </block>
+    </view>
+  </view>
+
+  <view class="linkage-card panel">
+    <view class="section-title linkage-card__title">
+      <view>
+        <text>智能联动</text>
+        <text class="linkage-card__subtitle">独立模式可单独开启，并与当前灯效并行运行</text>
+      </view>
+      <view class="linkage-count">{{linkageSummary.count}} 项已开启</view>
+    </view>
+
+    <view class="linkage-preview">
+      <view class="linkage-preview__dot" style="background: {{linkageOverview.color}};"></view>
+      <view class="linkage-preview__copy">
+        <text class="linkage-preview__title">{{linkageOverview.label}}</text>
+        <text class="linkage-preview__detail">{{linkageOverview.detail}}</text>
+      </view>
+    </view>
+
+    <view class="linkage-summary">
+      <text class="linkage-summary__title">{{linkageSummary.title}}</text>
+      <text class="linkage-summary__detail">{{linkageSummary.detail}}</text>
+    </view>
+
+    <view class="linkage-rule-list">
+      <block wx:for="{{linkageCards}}" wx:for-item="card" wx:key="key">
+        <view class="linkage-rule {{card.enabled ? 'linkage-rule--active' : ''}}">
+          <view class="linkage-rule__head">
+            <view class="linkage-rule__meta">
+              <view class="linkage-rule__accent" style="background: linear-gradient(180deg, {{card.accentColor}}, rgba(255,255,255,0.92));"></view>
+              <view>
+                <text class="scene-item__tag">智能联动</text>
+                <text class="linkage-rule__title">{{card.title}}</text>
+                <text class="linkage-rule__desc">{{card.description}}</text>
+              </view>
+            </view>
+            <view
+              class="linkage-rule__toggle {{card.enabled ? 'linkage-rule__toggle--on' : ''}} {{actionBusy ? 'linkage-rule__toggle--disabled' : ''}}"
+              data-rule="{{card.key}}"
+              bindtap="toggleLinkageRule"
+            >
+              {{actionBusy ? '处理中...' : (card.enabled ? '已开启' : '开启')}}
+            </view>
+          </view>
+
+          <view class="linkage-color-groups">
+            <block wx:for="{{card.colorSlots}}" wx:for-item="slot" wx:key="field">
+              <view class="linkage-color-group">
+                <view class="linkage-color-group__head">
+                  <text class="linkage-color-group__label">{{slot.label}}</text>
+                  <view class="linkage-color-group__current">
+                    <view class="linkage-color-group__current-dot" style="background: {{slot.color}};"></view>
+                    <text class="linkage-color-group__current-text">{{slot.colorLabel}}</text>
+                  </view>
+                </view>
+                <view class="linkage-color-palette">
+                  <block wx:for="{{linkagePalette}}" wx:for-item="palette" wx:key="hex">
+                    <view
+                      class="linkage-palette {{palette.hex === slot.color ? 'linkage-palette--active' : ''}}"
+                      data-rule="{{card.key}}"
+                      data-field="{{slot.field}}"
+                      data-color="{{palette.hex}}"
+                      data-label="{{palette.name}}"
+                      bindtap="selectLinkageColor"
+                    >
+                      <view class="linkage-palette__dot" style="background: {{palette.hex}};"></view>
+                      <text class="linkage-palette__label">{{palette.name}}</text>
+                    </view>
+                  </block>
+                </view>
+              </view>
+            </block>
+          </view>
+
+          <view wx:if="{{card.supportsThreshold}}" class="linkage-thresholds">
+            <view class="linkage-threshold">
+              <text class="linkage-threshold__label">低速阈值</text>
+              <view class="linkage-threshold__controls">
+                <view class="linkage-threshold__btn" data-field="lowSpeed" data-delta="-5" bindtap="adjustSpeedThreshold">-</view>
+                <text class="linkage-threshold__value">{{card.lowSpeed}} km/h</text>
+                <view class="linkage-threshold__btn" data-field="lowSpeed" data-delta="5" bindtap="adjustSpeedThreshold">+</view>
+              </view>
+            </view>
+            <view class="linkage-threshold">
+              <text class="linkage-threshold__label">高速阈值</text>
+              <view class="linkage-threshold__controls">
+                <view class="linkage-threshold__btn" data-field="highSpeed" data-delta="-5" bindtap="adjustSpeedThreshold">-</view>
+                <text class="linkage-threshold__value">{{card.highSpeed}} km/h</text>
+                <view class="linkage-threshold__btn" data-field="highSpeed" data-delta="5" bindtap="adjustSpeedThreshold">+</view>
+              </view>
+            </view>
+            <view class="linkage-brightness">
+              <view class="linkage-brightness__head">
+                <text class="linkage-threshold__label">高速亮度</text>
+                <text class="linkage-threshold__value">{{card.highBrightness}}%</text>
+              </view>
+              <slider
+                class="linkage-brightness__slider"
+                min="40"
+                max="100"
+                step="5"
+                value="{{card.highBrightness}}"
+                activeColor="{{card.accentColor}}"
+                block-color="{{card.accentColor}}"
+                block-size="22"
+                bindchange="updateSpeedBrightness"
+              />
+            </view>
+          </view>
+        </view>
+      </block>
+    </view>
+  </view>
+</view>

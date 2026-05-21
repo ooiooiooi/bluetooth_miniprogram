@@ -1,0 +1,871 @@
+const ble = require('../../utils/ble')
+
+const VOICE_RULE_ITEMS = [
+  { key: 'welcome', label: '上车欢迎' },
+  { key: 'doorOpen', label: '开门播报' },
+  { key: 'doorClose', label: '关门播报' },
+  { key: 'unlock', label: '开锁提醒' },
+  { key: 'lock', label: '闭锁提醒' }
+]
+
+const QUICK_VOICE_SNIPPETS = [
+  '欢迎上车',
+  '请注意关门',
+  '车辆已闭锁',
+  '请系好安全带'
+]
+
+const PRESET_SOUND_ITEMS = [
+  { id: 'horn-soft', name: '礼貌提醒', desc: '低强度提示音，适合近距离提醒', keyMap: '方向盘 * 键' },
+  { id: 'find-car', name: '寻车提示', desc: '短促声光提示，方便停车场找车', keyMap: '中控快捷键' },
+  { id: 'warning', name: '安全警示', desc: '高识别度提示音，用于复杂路况', keyMap: '长按喊话键' },
+  { id: 'welcome', name: '迎宾外放', desc: '上车场景提示音，不可修改', keyMap: '自动触发' }
+]
+
+const CUSTOM_SOUND_SLOTS = [
+  { id: 'custom-1', name: '自定义音效 1', status: '待上传', fileName: '未选择文件' },
+  { id: 'custom-2', name: '自定义音效 2', status: '待上传', fileName: '未选择文件' }
+]
+
+const DRIVING_SOUND_ITEMS = [
+  { key: 'unlock', label: '开锁音效', trigger: '车身开锁信号', enabled: true },
+  { key: 'lock', label: '闭锁音效', trigger: '车身闭锁信号', enabled: true },
+  { key: 'leftTurn', label: '左转提示', trigger: '左转向灯信号', enabled: false },
+  { key: 'rightTurn', label: '右转提示', trigger: '右转向灯信号', enabled: false },
+  { key: 'reverse', label: '倒车提示', trigger: '倒车信号', enabled: true }
+]
+
+const VOICE_CONTENT_LIMIT = 48
+
+function normalizeFeedback(feedback = {}) {
+  const tone = feedback.tone || 'info'
+  return {
+    visible: !!feedback.visible,
+    tone,
+    title: feedback.title || '',
+    detail: feedback.detail || ''
+  }
+}
+
+function normalizeVoiceTemplates(templates = []) {
+  return Array.isArray(templates) ? templates : []
+}
+
+function normalizeVoiceRules(rules = {}) {
+  return Object.assign({
+    doorOpen: true,
+    doorClose: true,
+    lock: true,
+    unlock: true,
+    welcome: true
+  }, rules || {})
+}
+
+function getTemplateDisplayName(template) {
+  return template ? template.name : '待选择模板'
+}
+
+function normalizeDrivingSoundItems(items = []) {
+  if (!Array.isArray(items) || !items.length) {
+    return DRIVING_SOUND_ITEMS
+  }
+
+  return DRIVING_SOUND_ITEMS.map((defaultItem) => {
+    const savedItem = items.find((item) => item && item.key === defaultItem.key)
+    return Object.assign({}, defaultItem, savedItem || {})
+  })
+}
+
+Page({
+  feedbackTimer: null,
+  data: {
+    voiceRuleItems: VOICE_RULE_ITEMS,
+    quickVoiceSnippets: QUICK_VOICE_SNIPPETS,
+    presetSounds: PRESET_SOUND_ITEMS,
+    customSoundSlots: CUSTOM_SOUND_SLOTS,
+    drivingSoundItems: DRIVING_SOUND_ITEMS,
+    voiceContentLimit: VOICE_CONTENT_LIMIT,
+    voiceTemplates: [],
+    selectedVoiceTemplateId: 'voice-welcome',
+    customVoiceContent: '',
+    speaker: {
+      volume: 70,
+      moduleEnabled: true,
+      status: '空闲中',
+      recent: '上车欢迎'
+    },
+    broadcast: {
+      activeMode: '待机',
+      musicOutOn: false,
+      karaokeOn: false,
+      playerName: '未绑定播放器',
+      currentSound: '无外放'
+    },
+    voiceRules: {
+      doorOpen: true,
+      doorClose: true,
+      lock: true,
+      unlock: true,
+      welcome: true
+    },
+    nearbyDeviceCount: 0,
+    connection: {
+      stage: '蓝牙未连接',
+      adapter: '适配器待检查',
+      notify: '通知未开启'
+    },
+    bleConnected: false,
+    actionBusy: false,
+    feedback: {
+      visible: false,
+      tone: 'info',
+      title: '',
+      detail: ''
+    }
+  },
+
+  onShow() {
+    if (typeof this.getTabBar === 'function' && this.getTabBar()) {
+      this.getTabBar().setData({ selected: 3 })
+    }
+    this.refreshPageState()
+    this.syncFeedback()
+  },
+
+  onHide() {
+    this.clearFeedbackTimer()
+  },
+
+  onUnload() {
+    this.clearFeedbackTimer()
+  },
+
+  clearFeedbackTimer() {
+    if (this.feedbackTimer) {
+      clearTimeout(this.feedbackTimer)
+      this.feedbackTimer = null
+    }
+  },
+
+  syncFeedback() {
+    const app = getApp()
+    const feedback = app.consumeFeedback()
+    if (!feedback) {
+      this.setData({ 'feedback.visible': false })
+      return
+    }
+
+    this.setData({ feedback: normalizeFeedback(feedback) })
+    this.clearFeedbackTimer()
+    this.feedbackTimer = setTimeout(() => {
+      this.setData({ 'feedback.visible': false })
+      app.clearFeedback()
+    }, 2200)
+  },
+
+  showPageFeedback(options = {}) {
+    const app = getApp()
+    app.showFeedback(options)
+    this.syncFeedback()
+  },
+
+  refreshPageState() {
+    const app = getApp()
+    const bleStatus = ble.getBleStatus()
+    const discoveredDevices = ble.getDiscoveredDevices()
+    const rawSceneCenter = app.getSceneCenterState() || {}
+    const sceneCenter = Object.assign({}, rawSceneCenter, {
+      voiceTemplates: normalizeVoiceTemplates(rawSceneCenter.voiceTemplates),
+      voiceRules: normalizeVoiceRules(rawSceneCenter.voiceRules),
+      customVoiceContent: rawSceneCenter.customVoiceContent || '',
+      drivingSoundItems: normalizeDrivingSoundItems(rawSceneCenter.drivingSoundItems),
+      selectedVoiceTemplateId: rawSceneCenter.selectedVoiceTemplateId || 'voice-welcome',
+      voiceModuleEnabled: typeof rawSceneCenter.voiceModuleEnabled === 'boolean' ? rawSceneCenter.voiceModuleEnabled : true,
+      speakerVolume: typeof rawSceneCenter.speakerVolume === 'number' ? rawSceneCenter.speakerVolume : 70
+    })
+    const vehicleState = ble.getVehicleState()
+    const selectedTemplate = sceneCenter.voiceTemplates.find((item) => item.id === sceneCenter.selectedVoiceTemplateId)
+
+    this.setData({
+      voiceTemplates: sceneCenter.voiceTemplates,
+      selectedVoiceTemplateId: sceneCenter.selectedVoiceTemplateId,
+      customVoiceContent: sceneCenter.customVoiceContent,
+      drivingSoundItems: sceneCenter.drivingSoundItems,
+      voiceRules: sceneCenter.voiceRules,
+      'speaker.volume': sceneCenter.speakerVolume,
+      'speaker.moduleEnabled': sceneCenter.voiceModuleEnabled,
+      'speaker.status': vehicleState.speakerStatus || '空闲中',
+      'speaker.recent': getTemplateDisplayName(selectedTemplate),
+      'connection.stage': bleStatus.connected ? `蓝牙已连接 · ${bleStatus.deviceName}` : '蓝牙未连接',
+      'connection.adapter': bleStatus.adapterReady ? (bleStatus.mockMode ? '当前为模拟模式' : '适配器已就绪') : '蓝牙适配器未就绪',
+      'connection.notify': bleStatus.notifyEnabled ? '通知已订阅' : '通知未开启',
+      bleConnected: !!bleStatus.connected,
+      nearbyDeviceCount: discoveredDevices.length
+    })
+  },
+
+  getValidatedVoiceContent() {
+    const content = (this.data.customVoiceContent || '').trim()
+    if (!content) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '播报内容不能为空',
+        detail: '请先输入需要写入控制模块的播报内容。'
+      })
+      return ''
+    }
+
+    if (content.length > VOICE_CONTENT_LIMIT) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '播报内容过长',
+        detail: `当前最多支持 ${VOICE_CONTENT_LIMIT} 个字，请精简后再保存。`
+      })
+      return ''
+    }
+
+    return content
+  },
+
+  ensureConnected() {
+    if (ble.getBleStatus().connected) {
+      return true
+    }
+
+    this.showPageFeedback({
+      tone: 'warn',
+      title: '请先连接蓝牙设备',
+      detail: '连接成功后，预置音效、自定义音效、实时喊话和 K 歌指令才可以下发到控制模块。'
+    })
+    return false
+  },
+
+  openDeviceManager() {
+    if (wx.switchTab) {
+      wx.switchTab({ url: '/pages/home/index' })
+    }
+  },
+
+  withActionBusy(task) {
+    if (this.data.actionBusy) {
+      return Promise.resolve()
+    }
+    this.setData({ actionBusy: true })
+    return Promise.resolve()
+      .then(() => task())
+      .finally(() => {
+        this.setData({ actionBusy: false })
+      })
+  },
+
+  ensureActionAvailable() {
+    if (!this.data.actionBusy) {
+      return true
+    }
+    wx.showToast({
+      title: '处理中...',
+      icon: 'none'
+    })
+    return false
+  },
+
+  async selectVoiceTemplate(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { id } = event.currentTarget.dataset
+    const template = this.data.voiceTemplates.find((item) => item.id === id)
+    if (!template) {
+      return
+    }
+
+    const app = getApp()
+    app.updateSceneCenter({
+      selectedVoiceTemplateId: template.id,
+      customVoiceContent: template.content
+    })
+    this.setData({
+      selectedVoiceTemplateId: template.id,
+      customVoiceContent: template.content,
+      'speaker.recent': template.name
+    })
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'info',
+        title: '播报模板已保存',
+        detail: '当前未连接设备，连接后会按当前模板继续同步。'
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerTemplate', {
+        templateId: template.id,
+        templateName: template.name
+      })
+      await ble.sendCommand('voiceContent', {
+        content: template.content,
+        templateName: template.name
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '播报模板已切换',
+        detail: '后续播报会按当前模板和内容执行。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  updateVoiceContent(event) {
+    const content = (event.detail.value || '').slice(0, VOICE_CONTENT_LIMIT)
+    this.setData({
+      customVoiceContent: content
+    })
+    getApp().updateSceneCenter({
+      customVoiceContent: content
+    })
+  },
+
+  insertQuickVoiceSnippet(event) {
+    const { text } = event.currentTarget.dataset
+    const current = this.data.customVoiceContent || ''
+    const merged = `${current}${current ? '，' : ''}${text || ''}`.slice(0, VOICE_CONTENT_LIMIT)
+    this.setData({
+      customVoiceContent: merged
+    })
+    getApp().updateSceneCenter({
+      customVoiceContent: merged
+    })
+  },
+
+  async pushVoiceContent() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+
+    const content = this.getValidatedVoiceContent()
+    if (!content) {
+      return
+    }
+
+    const template = this.data.voiceTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId)
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('voiceContent', {
+        content,
+        templateName: template ? template.name : '自定义播报'
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '播报内容已写入',
+        detail: '控制模块会使用这条内容进行语音播报。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  addVoiceTemplate() {
+    const app = getApp()
+    const content = this.getValidatedVoiceContent()
+    if (!content) {
+      return
+    }
+
+    const duplicatedTemplate = this.data.voiceTemplates.find((item) => item.content === content)
+    if (duplicatedTemplate) {
+      this.showPageFeedback({
+        tone: 'info',
+        title: '已有相同模板',
+        detail: `${duplicatedTemplate.name} 已包含这条播报内容，无需重复保存。`
+      })
+      return
+    }
+
+    const createdTemplate = app.addVoiceTemplate({
+      name: `自定义播报 ${this.data.voiceTemplates.length + 1}`,
+      content,
+      category: '自定义'
+    })
+    app.updateSceneCenter({
+      selectedVoiceTemplateId: createdTemplate.id,
+      customVoiceContent: createdTemplate.content
+    })
+    this.refreshPageState()
+    this.showPageFeedback({
+      tone: 'success',
+      title: '模板已保存',
+      detail: `${createdTemplate.name} 已加入语音模板列表。`
+    })
+  },
+
+  removeVoiceTemplate(event) {
+    const { id } = event.currentTarget.dataset
+    const targetTemplate = this.data.voiceTemplates.find((item) => item.id === id)
+    if (targetTemplate && targetTemplate.category !== '自定义') {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '预置模板不可删除',
+        detail: '默认模板会保留在系统里，你可以切换到其它模板或新增自定义模板。'
+      })
+      return
+    }
+
+    const app = getApp()
+    const nextSceneState = app.removeVoiceTemplate(id)
+    this.setData({
+      selectedVoiceTemplateId: nextSceneState.selectedVoiceTemplateId,
+      customVoiceContent: nextSceneState.customVoiceContent
+    })
+    this.refreshPageState()
+    this.showPageFeedback({
+      tone: 'info',
+      title: '模板已删除',
+      detail: '当前语音模板列表已更新。'
+    })
+  },
+
+  async toggleVoiceRule(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { rule } = event.currentTarget.dataset
+    const enabled = !this.data.voiceRules[rule]
+    const app = getApp()
+    app.updateVoiceRule(rule, enabled)
+    this.setData({
+      [`voiceRules.${rule}`]: enabled
+    })
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'info',
+        title: '规则配置已保存',
+        detail: '当前未连接设备，连接后会按当前规则继续同步。'
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('voiceRule', {
+        ruleKey: rule,
+        enabled
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: enabled ? '规则已开启' : '规则已关闭',
+        detail: '事件播报规则已同步到控制模块。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async toggleVoiceModule() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const enabled = !this.data.speaker.moduleEnabled
+    const app = getApp()
+    app.updateSceneCenter({
+      voiceModuleEnabled: enabled
+    })
+    this.setData({
+      'speaker.moduleEnabled': enabled
+    })
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'info',
+        title: '语音模块配置已保存',
+        detail: `当前已设为${enabled ? '开启' : '关闭'}，连接后会继续同步。`
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('voiceModule', { enabled })
+      this.showPageFeedback({
+        tone: 'success',
+        title: enabled ? '语音模块已开启' : '语音模块已关闭',
+        detail: '开门、关门等事件是否播报会受这个开关影响。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async adjustSpeakerVolume(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { step } = event.currentTarget.dataset
+    const nextVolume = Math.min(100, Math.max(10, this.data.speaker.volume + Number(step)))
+    const app = getApp()
+    app.updateSceneCenter({
+      speakerVolume: nextVolume
+    })
+    this.setData({
+      'speaker.volume': nextVolume
+    })
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'info',
+        title: '播报音量已保存',
+        detail: `${nextVolume}% 已保存在本地，连接后会继续同步。`
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerVolume', { volume: nextVolume })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '播报音量已更新',
+        detail: `后续播报和提示音会按 ${nextVolume}% 音量执行。`
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async startLiveBroadcast() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerPlay', {
+        preset: '实时喊话',
+        live: true
+      })
+      this.setData({
+        'broadcast.activeMode': '实时喊话',
+        'broadcast.currentSound': '拾音器实时外放'
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '实时播报已开启',
+        detail: '当前语音外放通道已切换到实时播报模式。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async startCabinBroadcast() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerPlay', {
+        preset: '车内喊话',
+        source: 'cabin-mic',
+        live: true
+      })
+      this.setData({
+        'broadcast.activeMode': '车内喊话',
+        'broadcast.currentSound': '车内拾音器'
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '车内喊话已开启',
+        detail: '已通过蓝牙下发拾音器外放指令。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async toggleNoMicKaraoke() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+
+    const enabled = !this.data.broadcast.karaokeOn
+    await this.withActionBusy(async () => {
+      if (enabled) {
+        await ble.sendCommand('speakerPlay', {
+          preset: '无麦K歌',
+          source: 'karaoke-no-mic',
+          playerName: this.data.broadcast.playerName
+        })
+      } else {
+        await ble.sendCommand('speakerStop')
+      }
+
+      this.setData({
+        'broadcast.karaokeOn': enabled,
+        'broadcast.activeMode': enabled ? '无麦K歌' : '待机',
+        'broadcast.currentSound': enabled ? '播放器伴奏' : '无外放'
+      })
+      this.showPageFeedback({
+        tone: enabled ? 'success' : 'info',
+        title: enabled ? '无麦K歌已开启' : '无麦K歌已关闭',
+        detail: enabled ? '已通过蓝牙下发播放器伴奏外放指令。' : '外放通道已停止。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async playPresetSound(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { id } = event.currentTarget.dataset
+    const preset = this.data.presetSounds.find((item) => item.id === id)
+    if (!preset || !this.ensureConnected()) {
+      return
+    }
+
+    this.setData({
+      'broadcast.activeMode': '预置音效',
+      'broadcast.currentSound': preset.name
+    })
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerPlay', {
+        preset: preset.name,
+        source: 'preset',
+        keyMap: preset.keyMap
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '预置音效已开始外放',
+        detail: `${preset.name} 已开始外放，${preset.keyMap} 可映射为快捷键。`
+      })
+    })
+    this.refreshPageState()
+  },
+
+  mapPresetToKey(event) {
+    const { id } = event.currentTarget.dataset
+    const preset = this.data.presetSounds.find((item) => item.id === id)
+    if (!preset) {
+      return
+    }
+
+    this.setData({
+      'broadcast.currentSound': preset.name
+    })
+    this.showPageFeedback({
+      tone: 'info',
+      title: '预置音效映射已保存',
+      detail: `${preset.name} 当前映射到 ${preset.keyMap}。`
+    })
+  },
+
+  uploadCustomSound(event) {
+    const { id } = event.currentTarget.dataset
+    const slot = this.data.customSoundSlots.find((item) => item.id === id)
+    if (!slot) {
+      return
+    }
+
+    const applyFile = (fileName) => {
+      const nextSlots = this.data.customSoundSlots.map((item) => (
+        item.id === id
+          ? Object.assign({}, item, {
+            status: '已上传',
+            fileName: fileName || '自定义音效文件'
+          })
+          : item
+      ))
+      this.setData({ customSoundSlots: nextSlots })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '自定义音效已保存',
+        detail: `${slot.name} 已上传，可继续外放或写入控制模块。`
+      })
+    }
+
+    if (typeof wx.chooseMessageFile === 'function') {
+      wx.chooseMessageFile({
+        count: 1,
+        type: 'file',
+        success: (result) => {
+          const file = result.tempFiles && result.tempFiles[0]
+          applyFile(file && file.name)
+        },
+        fail: () => {
+          applyFile('演示音效.mp3')
+        }
+      })
+      return
+    }
+
+    applyFile('演示音效.mp3')
+  },
+
+  async playCustomSound(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { id } = event.currentTarget.dataset
+    const slot = this.data.customSoundSlots.find((item) => item.id === id)
+    if (!slot || !this.ensureConnected()) {
+      return
+    }
+
+    if (slot.status !== '已上传') {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先上传音效',
+        detail: `${slot.name} 还没有可外放的音频文件。`
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerPlay', {
+        preset: slot.name,
+        source: 'custom',
+        fileName: slot.fileName
+      })
+      this.setData({
+        'broadcast.activeMode': '自定义音效',
+        'broadcast.currentSound': slot.name
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '自定义音效已开始外放',
+        detail: `${slot.name} 正在播放，当前文件为 ${slot.fileName}。`
+      })
+    })
+    this.refreshPageState()
+  },
+
+  async toggleMusicOut() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+
+    const enabled = !this.data.broadcast.musicOutOn
+    await this.withActionBusy(async () => {
+      if (enabled) {
+        await ble.sendCommand('speakerPlay', {
+          preset: '外放音乐',
+          source: 'music'
+        })
+        await ble.sendCommand('ambientMode', {
+          mode: '音乐律动',
+          color: '星云青',
+          brightness: 80
+        })
+        getApp().updateSceneCenter({
+          ambientMode: '音乐律动',
+          selectedColor: '星云青',
+          ambientBrightness: 80
+        })
+      } else {
+        await ble.sendCommand('speakerStop')
+      }
+
+      this.setData({
+        'broadcast.musicOutOn': enabled,
+        'broadcast.activeMode': enabled ? '外放音乐' : this.data.broadcast.activeMode,
+        'broadcast.currentSound': enabled ? '外放音乐' : this.data.broadcast.currentSound
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: enabled ? '音乐外放已开启' : '音乐外放已关闭',
+        detail: enabled ? '氛围灯已自动切换为音乐律动模式。' : '外放通道已停止播放。'
+      })
+    })
+    this.refreshPageState()
+  },
+
+  bindKaraokePlayer() {
+    const nextName = this.data.broadcast.playerName === '未绑定播放器'
+      ? '车载蓝牙播放器'
+      : '未绑定播放器'
+    this.setData({
+      'broadcast.playerName': nextName
+    })
+    this.showPageFeedback({
+      tone: 'info',
+      title: '播放器绑定已更新',
+      detail: nextName === '未绑定播放器' ? 'K歌功能开启前需要重新绑定。' : `${nextName} 可用于 K 歌伴奏。`
+    })
+  },
+
+  async triggerDrivingSound(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { key } = event.currentTarget.dataset
+    const sound = this.data.drivingSoundItems.find((item) => item.key === key)
+    if (!sound || !this.ensureConnected()) {
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerPlay', {
+        preset: sound.label,
+        source: 'vehicle-signal',
+        trigger: sound.trigger
+      })
+      this.setData({
+        'broadcast.activeMode': '行车音效',
+        'broadcast.currentSound': sound.label
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '行车音效已开始外放',
+        detail: `${sound.label} 已按 ${sound.trigger} 触发。`
+      })
+    })
+    this.refreshPageState()
+  },
+
+  toggleDrivingSound(event) {
+    const { key } = event.currentTarget.dataset
+    const nextItems = this.data.drivingSoundItems.map((item) => (
+      item.key === key ? Object.assign({}, item, { enabled: !item.enabled }) : item
+    ))
+    const current = nextItems.find((item) => item.key === key)
+    getApp().updateSceneCenter({
+      drivingSoundItems: nextItems
+    })
+    this.setData({ drivingSoundItems: nextItems })
+    this.showPageFeedback({
+      tone: 'info',
+      title: '行车音效配置已保存',
+      detail: current
+        ? `${current.label} 当前已设为${current.enabled ? '开启' : '关闭'}。`
+        : '当前配置已更新。'
+    })
+  },
+
+  async stopBroadcast() {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerStop')
+      this.setData({
+        'broadcast.musicOutOn': false,
+        'broadcast.karaokeOn': false,
+        'broadcast.activeMode': '待机',
+        'broadcast.currentSound': '无外放'
+      })
+      this.showPageFeedback({
+        tone: 'info',
+        title: '语音外放已停止',
+        detail: '当前语音外放通道已恢复空闲状态。'
+      })
+    })
+    this.refreshPageState()
+  }
+})

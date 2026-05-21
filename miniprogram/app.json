@@ -1,0 +1,41 @@
+{
+  "pages": [
+    "pages/home/index",
+    "pages/key/index",
+    "pages/scene/index",
+    "pages/mine/index",
+    "pages/guest/index"
+  ],
+  "window": {
+    "navigationStyle": "custom",
+    "backgroundTextStyle": "dark",
+    "backgroundColor": "#f6f8fc"
+  },
+  "tabBar": {
+    "custom": true,
+    "color": "#8a93a5",
+    "selectedColor": "#4f6fff",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/key/index",
+        "text": "蓝牙钥匙"
+      },
+      {
+        "pagePath": "pages/scene/index",
+        "text": "氛围灯"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "语音控制"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,925 @@
+const { homeQuickActions } = require('../../utils/mock')
+const ble = require('../../utils/ble')
+
+Page({
+  vehicleStateUnsubscribe: null,
+  discoveryPollingTimer: null,
+  discoveryAutoStopTimer: null,
+  refreshBleStatusTimer: null,
+  feedbackTimer: null,
+  actionVisualTimer: null,
+
+  data: {
+    statusText: '蓝牙已连接，可正常控制',
+    actionBusy: false,
+    refreshBusy: false,
+    scanning: false,
+    deviceDialogVisible: false,
+    selectedDeviceId: '',
+    deviceConnectingId: '',
+    lastDevice: null,
+    discoveredDevices: [],
+    feedback: {
+      visible: false,
+      tone: 'info',
+      title: '',
+      detail: ''
+    },
+    health: {
+      tone: 'warn',
+      label: '待连接',
+      rssiText: '-- dBm',
+      modeText: '--',
+      syncText: '--:--',
+      detail: '请先连接设备'
+    },
+    recentEvents: [],
+    connectionLogs: [],
+    protocolDebug: {
+      lastCommand: '--',
+      txFrame: '--',
+      rxFrame: '--'
+    },
+    overview: {
+      readiness: '待连接',
+      lockState: '已闭锁',
+      cabinState: '24°C',
+      sceneState: '呼吸渐变'
+    },
+    connection: {
+      stageText: '待连接',
+      stageTone: 'dim',
+      notifyText: '未订阅',
+      notifyTone: 'dim',
+      signalText: '-- dBm',
+      serviceText: '--',
+      channelText: '--',
+      errorText: '无异常'
+    },
+    vehicle: {
+      name: '',
+      alias: '猫哥车盒专属座驾',
+      authorization: '待连接',
+      connection: '蓝牙未连接',
+      device: '未选择设备',
+      lastSync: '--:--'
+    },
+    climate: {
+      enabled: true,
+      targetTemp: 23,
+      cabinTemp: 24,
+      mode: '轻柔送风'
+    },
+    ambient: {
+      enabled: true,
+      mode: '呼吸渐变',
+      color: '冰蓝',
+      brightness: 80
+    },
+    speaker: {
+      recent: '上车欢迎',
+      status: '空闲中',
+      latency: '62ms'
+    },
+    sceneSummary: {
+      ambientZone: '全车同步',
+      ambientColor: '冰蓝',
+      ambientMode: '呼吸渐变',
+      ambientBrightness: 80
+    },
+    keySummary: {
+      bleCount: 2,
+      nfcCount: 1,
+      shareCount: 2,
+      protection: '已开启',
+      primary: '主钥匙可用'
+    },
+    heroVisual: {
+      tone: 'locked',
+      label: '闭锁中枢',
+      detail: '车身状态稳定',
+      climateGlow: false,
+      trunkOpen: false
+    },
+    actionVisual: {
+      currentKey: '',
+      lastCompletedKey: ''
+    },
+    quickActions: homeQuickActions
+  },
+
+  onLoad(options) {
+    if (options && options.shareId) {
+      // 如果是通过分享卡片进入，重定向到专门的访客页面
+      const target = encodeURIComponent(options.target || '访客')
+      const period = encodeURIComponent(options.period || '临时')
+      const vehicle = encodeURIComponent(options.vehicle || '车辆')
+      const shareId = options.shareId
+      
+      wx.reLaunch({
+        url: `/pages/guest/index?shareId=${shareId}&target=${target}&period=${period}&vehicle=${vehicle}`
+      })
+    }
+  },
+
+  onShow() {
+    if (typeof this.getTabBar === 'function' && this.getTabBar()) {
+      this.getTabBar().setData({ selected: 0 })
+    }
+    this.bindVehicleState()
+    this.initializeBle()
+    this.syncFeedback()
+  },
+
+  onHide() {
+    this.stopDiscoverySession({ silent: true })
+    this.unbindVehicleState()
+    this.clearRefreshBleStatusTimer()
+    this.clearFeedbackTimer()
+    this.clearActionVisualTimer()
+  },
+
+  onUnload() {
+    this.stopDiscoverySession({ silent: true })
+    this.unbindVehicleState()
+    this.clearRefreshBleStatusTimer()
+    this.clearFeedbackTimer()
+    this.clearActionVisualTimer()
+  },
+
+  async onPullDownRefresh() {
+    await this.runRefreshFlow({ source: 'pull' })
+  },
+
+  clearFeedbackTimer() {
+    if (this.feedbackTimer) {
+      clearTimeout(this.feedbackTimer)
+      this.feedbackTimer = null
+    }
+  },
+
+  clearActionVisualTimer() {
+    if (this.actionVisualTimer) {
+      clearTimeout(this.actionVisualTimer)
+      this.actionVisualTimer = null
+    }
+  },
+
+  clearRefreshBleStatusTimer() {
+    if (this.refreshBleStatusTimer) {
+      clearTimeout(this.refreshBleStatusTimer)
+      this.refreshBleStatusTimer = null
+    }
+  },
+
+  scheduleBleStatusRefresh(options = {}) {
+    const { delay = 80 } = options
+    this.clearRefreshBleStatusTimer()
+    this.refreshBleStatusTimer = setTimeout(() => {
+      this.refreshBleStatusTimer = null
+      this.refreshBleStatus(options)
+    }, delay)
+  },
+
+  getSignalMeta(rssi) {
+    if (typeof rssi !== 'number') {
+      return {
+        label: '信号未知',
+        tone: 'dim',
+        score: 0
+      }
+    }
+
+    if (rssi >= -64) {
+      return {
+        label: '近距稳定',
+        tone: 'good',
+        score: 3
+      }
+    }
+
+    if (rssi >= -75) {
+      return {
+        label: '可正常连接',
+        tone: 'info',
+        score: 2
+      }
+    }
+
+    return {
+      label: '偏弱，建议靠近',
+      tone: 'warn',
+      score: 1
+    }
+  },
+
+  async runRefreshFlow(options = {}) {
+    const { source = 'manual' } = options
+
+    if (this.data.refreshBusy) {
+      if (source === 'pull') {
+        wx.stopPullDownRefresh()
+      }
+      return
+    }
+
+    this.setData({ refreshBusy: true })
+
+    try {
+      await this.initializeBle()
+
+      if (!ble.getBleStatus().connected || !ble.getDiscoveredDevices().length) {
+        await this.refreshDiscovery({
+          silent: true,
+          duration: 1600
+        })
+      } else {
+        this.refreshBleStatus()
+      }
+
+      this.showPageFeedback({
+        tone: 'info',
+        title: source === 'pull' ? '首页已刷新' : '状态已同步',
+        detail: '连接状态、设备列表与最近事件均已更新。'
+      })
+    } catch (error) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '刷新未完成',
+        detail: '请检查蓝牙权限、系统开关，稍后再试一次。'
+      })
+    } finally {
+      this.setData({ refreshBusy: false })
+      this.refreshBleStatus()
+      if (source === 'pull') {
+        wx.stopPullDownRefresh()
+      }
+    }
+  },
+
+  updateQuickActions(currentKey = this.data.actionVisual.currentKey, lastCompletedKey = this.data.actionVisual.lastCompletedKey) {
+    const quickActions = homeQuickActions.map((item) => {
+      return Object.assign({}, item, {
+        active: false, // 取消状态关联
+        busy: currentKey === item.key,
+        completed: lastCompletedKey === item.key
+      })
+    })
+
+    this.setData({ quickActions })
+  },
+
+  updateHeroVisual(vehicleState = {}) {
+    const trunkOpen = !!vehicleState.trunkOpen
+    const climateGlow = !!vehicleState.climateOn
+    let tone = 'locked'
+    let label = '闭锁中枢'
+    let detail = '车身状态稳定'
+
+    if (vehicleState.lockState === 'unlocked') {
+      tone = 'unlocked'
+      label = '授权已开启'
+      detail = '车辆当前处于可进入状态'
+    }
+
+    if (climateGlow) {
+      tone = 'climate'
+      label = '座舱已唤醒'
+      detail = `空调目标 ${vehicleState.targetTemp || this.data.climate.targetTemp}°C`
+    }
+
+    if (trunkOpen) {
+      tone = 'trunk'
+      label = '尾箱已开启'
+      detail = '请确认后方安全距离'
+    }
+
+    this.setData({
+      heroVisual: {
+        tone,
+        label,
+        detail,
+        climateGlow,
+        trunkOpen
+      }
+    })
+  },
+
+  markActionComplete(key) {
+    this.clearActionVisualTimer()
+    this.setData({
+      'actionVisual.currentKey': '',
+      'actionVisual.lastCompletedKey': key
+    })
+    this.updateQuickActions('', key)
+    this.actionVisualTimer = setTimeout(() => {
+      this.setData({
+        'actionVisual.lastCompletedKey': ''
+      })
+      this.updateQuickActions('', '')
+    }, 1800)
+  },
+
+  syncFeedback() {
+    const app = getApp()
+    const feedback = app.consumeFeedback()
+    if (!feedback) {
+      this.setData({
+        'feedback.visible': false
+      })
+      return
+    }
+
+    this.setData({
+      feedback
+    })
+    this.clearFeedbackTimer()
+    this.feedbackTimer = setTimeout(() => {
+      this.setData({
+        'feedback.visible': false
+      })
+      app.clearFeedback()
+    }, 2200)
+  },
+
+  showPageFeedback(options = {}) {
+    const app = getApp()
+    app.showFeedback(options)
+    this.syncFeedback()
+  },
+
+  async initializeBle() {
+    try {
+      await ble.initBle()
+    } catch (error) {
+      console.warn('initBle failed', error)
+    }
+
+    this.refreshBleStatus()
+  },
+
+  bindVehicleState() {
+    if (this.vehicleStateUnsubscribe) {
+      return
+    }
+
+    this.vehicleStateUnsubscribe = ble.subscribeVehicleState((packet) => {
+      this.applyVehicleState(packet.vehicleState, packet.message)
+      this.refreshBleStatus()
+    })
+    ble.emitCurrentVehicleState()
+  },
+
+  unbindVehicleState() {
+    if (this.vehicleStateUnsubscribe) {
+      this.vehicleStateUnsubscribe()
+      this.vehicleStateUnsubscribe = null
+    }
+  },
+
+  applyVehicleState(vehicleState = {}, message = '') {
+    const statusText = message || this.buildStatusText(vehicleState)
+
+    this.setData({
+      statusText,
+      'vehicle.authorization': vehicleState.authorization || '待连接',
+      'climate.enabled': !!vehicleState.climateOn,
+      'climate.targetTemp': vehicleState.targetTemp || this.data.climate.targetTemp,
+      'climate.cabinTemp': vehicleState.cabinTemp || this.data.climate.cabinTemp,
+      'ambient.enabled': !!vehicleState.ambientOn,
+      'ambient.mode': vehicleState.ambientMode || this.data.ambient.mode,
+      'ambient.color': vehicleState.ambientColor || this.data.ambient.color,
+      'ambient.brightness': vehicleState.ambientBrightness || this.data.ambient.brightness,
+      'speaker.status': vehicleState.speakerStatus || this.data.speaker.status,
+      'speaker.recent': vehicleState.recentSpeakerPreset || this.data.speaker.recent,
+      'speaker.latency': vehicleState.latency || this.data.speaker.latency
+    })
+    this.updateHeroVisual(vehicleState)
+    this.updateQuickActions()
+  },
+
+  buildStatusText(vehicleState = {}) {
+    if (!ble.getBleStatus().connected) {
+      return '蓝牙适配器已就绪，请先连接设备'
+    }
+
+    const ambientText = vehicleState.ambientOn ? `氛围灯 ${vehicleState.ambientMode || '已开启'}` : '氛围灯未开启'
+    const voiceText = vehicleState.voiceModuleEnabled ? '语音模块已开启' : '语音模块未开启'
+    return `${ambientText}，${voiceText}`
+  },
+
+  refreshBleStatus(options = {}) {
+    const { lightweight = false } = options
+    const app = getApp()
+    const profile = app.getUserProfile()
+    const keyCenter = app.getKeyCenterState()
+    const sceneCenter = app.getSceneCenterState()
+    const bleStatus = ble.getBleStatus()
+    const vehicleState = ble.getVehicleState()
+    const discoveredDevices = ble.getDiscoveredDevices()
+    const lastDevice = bleStatus.lastDevice || ble.getLastDevice()
+    const connected = bleStatus.connected
+    const rememberedSelectedId = lastDevice && discoveredDevices.some((item) => item.deviceId === lastDevice.deviceId)
+      ? lastDevice.deviceId
+      : ''
+    const fallbackSelectedId = rememberedSelectedId || (connected
+      ? bleStatus.deviceId
+      : ((discoveredDevices[0] && discoveredDevices[0].deviceId) || ''))
+    const selectedDeviceId = discoveredDevices.some((item) => item.deviceId === this.data.selectedDeviceId)
+      ? this.data.selectedDeviceId
+      : fallbackSelectedId
+    const activeDevice = discoveredDevices.find((item) => item.deviceId === (bleStatus.connected ? bleStatus.deviceId : selectedDeviceId))
+    const serviceTail = bleStatus.serviceId ? bleStatus.serviceId.slice(-8) : '--'
+    const channelTail = bleStatus.notifyCharacteristicId ? bleStatus.notifyCharacteristicId.slice(-8) : '--'
+    const health = ble.getConnectionHealth()
+    const lockState = vehicleState.lockState === 'unlocked' ? '已开锁' : '已闭锁'
+    const displayDevices = discoveredDevices.map((item, index) => {
+      const signalMeta = this.getSignalMeta(item.RSSI)
+      const recommended = index === 0 && signalMeta.score >= 2
+      const isSelected = item.deviceId === selectedDeviceId
+      const isConnectedDevice = connected && item.deviceId === bleStatus.deviceId
+      const isConnectingDevice = item.deviceId === this.data.deviceConnectingId
+      const isLastDevice = !!(lastDevice && lastDevice.deviceId === item.deviceId)
+      return Object.assign({}, item, {
+        signalLabel: signalMeta.label,
+        signalTone: signalMeta.tone,
+        recommended,
+        isLastDevice,
+        primaryTag: isLastDevice ? '最近连接' : (recommended ? '推荐连接' : ''),
+        badgeText: isConnectedDevice
+          ? '已连接'
+          : (isConnectingDevice ? '连接中...' : (isSelected ? '已选中' : `${item.RSSI || '--'} dBm`)),
+        badgeTone: isConnectedDevice || isSelected ? 'good' : (isConnectingDevice ? 'warn' : 'dim')
+      })
+    })
+    const statusText = connected
+      ? this.buildStatusText(vehicleState)
+      : bleStatus.adapterReady
+        ? '蓝牙适配器已就绪，请先连接设备'
+        : '蓝牙不可用，请检查权限或系统开关'
+    const bleKeyCount = keyCenter.keyList.filter((item) => item.type === 'BLE').length
+    const nfcKeyCount = keyCenter.keyList.filter((item) => item.type === 'NFC').length
+    const shareCount = keyCenter.shareRecords.length
+    const primarySummary = connected
+      ? `主钥匙可用 · ${lockState}`
+      : (keyCenter.keyList.length ? '钥匙待连接激活' : '暂未配置钥匙')
+
+    const dataPatch = {
+      scanning: bleStatus.scanning,
+      selectedDeviceId,
+      lastDevice,
+      discoveredDevices: displayDevices,
+      health,
+      'overview.readiness': connected ? (bleStatus.mockMode ? '模拟已连接' : '蓝牙已连接') : (bleStatus.adapterReady ? '待连接' : '蓝牙未就绪'),
+      'overview.lockState': lockState,
+      'overview.cabinState': `${vehicleState.cabinTemp || this.data.climate.cabinTemp}°C`,
+      'overview.sceneState': `${vehicleState.ambientMode || this.data.ambient.mode} · ${vehicleState.ambientZone || sceneCenter.ambientZone || this.data.sceneSummary.ambientZone}`,
+      'ambient.enabled': typeof vehicleState.ambientOn === 'boolean'
+        ? vehicleState.ambientOn
+        : (typeof sceneCenter.ambientEnabled === 'boolean' ? sceneCenter.ambientEnabled : this.data.ambient.enabled),
+      'sceneSummary.ambientZone': vehicleState.ambientZone || sceneCenter.ambientZone || this.data.sceneSummary.ambientZone,
+      'sceneSummary.ambientColor': vehicleState.ambientColor || sceneCenter.selectedColor || this.data.sceneSummary.ambientColor,
+      'sceneSummary.ambientMode': vehicleState.ambientMode || sceneCenter.ambientMode || this.data.sceneSummary.ambientMode,
+      'sceneSummary.ambientBrightness': typeof vehicleState.ambientBrightness === 'number'
+        ? vehicleState.ambientBrightness
+        : (sceneCenter.ambientBrightness || this.data.sceneSummary.ambientBrightness),
+      'keySummary.bleCount': bleKeyCount,
+      'keySummary.nfcCount': nfcKeyCount,
+      'keySummary.shareCount': shareCount,
+      'keySummary.protection': keyCenter.safety.shareProtection || '已开启',
+      'keySummary.primary': primarySummary,
+      statusText,
+      'connection.stageText': connected ? '蓝牙已连接' : (this.data.actionBusy ? '连接中' : (bleStatus.adapterReady ? '待连接' : '蓝牙未就绪')),
+      'connection.stageTone': connected ? 'good' : (this.data.actionBusy ? 'warn' : 'dim'),
+      'connection.notifyText': bleStatus.notifyEnabled ? '已订阅' : '未订阅',
+      'connection.notifyTone': bleStatus.notifyEnabled ? 'good' : 'dim',
+      'connection.signalText': activeDevice && typeof activeDevice.RSSI === 'number' ? `${activeDevice.RSSI} dBm` : '-- dBm',
+      'connection.serviceText': serviceTail,
+      'connection.channelText': channelTail,
+      'connection.errorText': bleStatus.lastError || '无异常',
+      'connection.deviceId': bleStatus.deviceId || '',
+      'vehicle.authorization': connected ? '已授权' : '待连接',
+      'vehicle.connection': connected ? '蓝牙已连接' : '蓝牙未连接',
+      'vehicle.device': bleStatus.deviceName || '未选择设备',
+      'vehicle.lastSync': bleStatus.lastSync || '--:--',
+      'vehicle.name': profile.vehicleName || this.data.vehicle.name,
+      'vehicle.alias': profile.vehicleAlias || this.data.vehicle.alias
+    }
+
+    if (!lightweight) {
+      const protocolDebug = ble.getProtocolDebugSnapshot()
+      const txPacket = protocolDebug.lastTxPacket
+      const rxPacket = protocolDebug.lastRxPacket
+      dataPatch.recentEvents = ble.getRecentVehicleEvents()
+      dataPatch.connectionLogs = ble.getConnectionLogs()
+      dataPatch['protocolDebug.lastCommand'] = (txPacket && txPacket.command) || '--'
+      dataPatch['protocolDebug.txFrame'] = txPacket ? JSON.stringify(txPacket) : '--'
+      dataPatch['protocolDebug.rxFrame'] = rxPacket ? JSON.stringify(rxPacket) : '--'
+    }
+
+    this.setData(dataPatch)
+    this.updateHeroVisual(vehicleState)
+    this.updateQuickActions()
+  },
+
+  async handleConnectAction() {
+    const bleStatus = ble.getBleStatus()
+
+    if (bleStatus.connected) {
+      await ble.disconnectDevice()
+      this.refreshBleStatus()
+      this.showPageFeedback({
+        tone: 'info',
+        title: '蓝牙已断开',
+        detail: '你可以重新选择设备，或使用快速重连。'
+      })
+      return
+    }
+
+    this.openDeviceDialog()
+  },
+
+  async quickReconnect() {
+    const lastDevice = ble.getLastDevice()
+
+    if (!lastDevice || !lastDevice.deviceId) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '暂无最近设备',
+        detail: '先完成一次成功连接后，首页会记住最近设备。'
+      })
+      return
+    }
+
+    this.setData({
+      selectedDeviceId: lastDevice.deviceId,
+      actionBusy: true
+    })
+    this.refreshBleStatus()
+
+    try {
+      await this.startDiscoverySession({ duration: 1800 })
+      const devices = ble.getDiscoveredDevices()
+      const target = devices.find((item) => item.deviceId === lastDevice.deviceId)
+
+      if (!target) {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '未发现最近设备',
+          detail: '请靠近车盒并重新搜索，确认设备已上电。'
+        })
+        return
+      }
+
+      await ble.connectDevice({
+        deviceId: target.deviceId,
+        name: target.name
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '蓝牙已重连',
+        detail: `当前设备 ${target.name} 已重新连接。`
+      })
+    } catch (error) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '快速重连失败',
+        detail: '可以打开设备选择弹层，手动挑选附近设备。'
+      })
+    } finally {
+      await this.stopDiscoverySession({ silent: true })
+      this.setData({ actionBusy: false })
+      this.refreshBleStatus()
+    }
+  },
+
+  copyDebugPayload(event) {
+    const { type } = event.currentTarget.dataset
+    const content = type === 'rx' ? this.data.protocolDebug.rxFrame : this.data.protocolDebug.txFrame
+
+    if (!content || content === '--') {
+      wx.showToast({
+        title: '暂无可复制内容',
+        icon: 'none'
+      })
+      return
+    }
+
+    wx.setClipboardData({
+      data: content,
+      success: () => {
+        wx.showToast({
+          title: '已复制到剪贴板',
+          icon: 'none'
+        })
+      }
+    })
+  },
+
+  clearConnectionLogs() {
+    ble.clearConnectionLogs()
+    this.refreshBleStatus()
+    wx.showToast({
+      title: '日志已清空',
+      icon: 'none'
+    })
+  },
+
+  openDeviceDialog() {
+    // 1. 先立刻弹出 UI，不阻塞渲染
+    this.setData({
+      deviceDialogVisible: true
+    }, () => {
+      // 2. 在 UI 渲染完成后的下一个事件循环再启动繁重的蓝牙扫描逻辑
+      setTimeout(() => {
+        this.refreshDiscovery({
+          silent: true,
+          keepDialogVisible: true,
+          duration: 3200
+        })
+      }, 100)
+    })
+  },
+
+  closeDeviceDialog() {
+    this.stopDiscoverySession({ silent: true })
+    this.setData({
+      deviceDialogVisible: false,
+      deviceConnectingId: ''
+    })
+    this.refreshBleStatus()
+  },
+
+  async selectDevice(event) {
+    const { deviceId } = event.currentTarget.dataset
+    this.setData({
+      selectedDeviceId: deviceId,
+      deviceConnectingId: ''
+    })
+    this.refreshBleStatus()
+    
+    // 直接调用连接逻辑
+    await this.confirmSelectedDevice()
+  },
+
+  async confirmSelectedDevice() {
+    const { selectedDeviceId } = this.data
+    const devices = ble.getDiscoveredDevices()
+    const target = devices.find((item) => item.deviceId === selectedDeviceId)
+
+    if (!target) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先选择设备',
+        detail: '当前已发现设备列表中还没有选中项。'
+      })
+      return
+    }
+
+    this.setData({
+      actionBusy: true,
+      deviceConnectingId: target.deviceId
+    })
+    this.refreshBleStatus()
+
+    try {
+      await ble.connectDevice({
+        deviceId: target.deviceId,
+        name: target.name
+      })
+      const currentStatus = ble.getBleStatus()
+      this.setData({
+        deviceDialogVisible: false
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '蓝牙已连接',
+        detail: currentStatus.mockMode
+          ? `${target.name} 当前处于 Mock 模式，只用于演示页面流程，不会控制真实硬件。`
+          : `${target.name} 已连接，服务和通知通道已就绪，可以继续下发控车指令。`
+      })
+    } catch (error) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '连接失败，请重试',
+        detail: ble.getBleStatus().lastError || '建议重新搜索后再连接，或检查蓝牙权限。'
+      })
+    } finally {
+      await this.stopDiscoverySession({ silent: true })
+      this.setData({
+        actionBusy: false,
+        deviceConnectingId: ''
+      })
+      this.refreshBleStatus()
+    }
+  },
+
+  async refreshDiscovery(options = {}) {
+    const { silent = false, keepDialogVisible = false, duration = 2600 } = options
+    this.setData({ actionBusy: true })
+    this.refreshBleStatus()
+
+    try {
+      await this.startDiscoverySession({ duration })
+      if (!silent) {
+        this.showPageFeedback({
+          tone: 'info',
+          title: '设备列表已刷新',
+          detail: '当前已按信号强度排序，越靠前通常越接近。'
+        })
+      }
+    } catch (error) {
+      if (!silent) {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '刷新失败',
+          detail: '请检查蓝牙是否开启，或稍后再次尝试。'
+        })
+      }
+    } finally {
+      await this.stopDiscoverySession({ silent: true })
+      this.setData({
+        actionBusy: false,
+        deviceDialogVisible: keepDialogVisible ? true : this.data.deviceDialogVisible
+      })
+      this.refreshBleStatus()
+    }
+  },
+
+  clearDiscoveryTimers() {
+    if (this.discoveryPollingTimer) {
+      clearInterval(this.discoveryPollingTimer)
+      this.discoveryPollingTimer = null
+    }
+
+    if (this.discoveryAutoStopTimer) {
+      clearTimeout(this.discoveryAutoStopTimer)
+      this.discoveryAutoStopTimer = null
+    }
+  },
+
+  async startDiscoverySession(options = {}) {
+    const { duration = 2600 } = options
+    this.clearDiscoveryTimers()
+    await ble.startDiscovery()
+    this.refreshBleStatus()
+    this.discoveryPollingTimer = setInterval(() => {
+      this.scheduleBleStatusRefresh({
+        delay: 0,
+        lightweight: true
+      })
+    }, 1200)
+
+    if (duration > 0) {
+      await new Promise((resolve) => {
+        this.discoveryAutoStopTimer = setTimeout(resolve, duration)
+      })
+    }
+  },
+
+  async stopDiscoverySession(options = {}) {
+    const { silent = false } = options
+    this.clearDiscoveryTimers()
+    try {
+      await ble.stopDiscovery()
+    } catch (error) {
+      if (!silent) {
+        console.warn('stopDiscoverySession failed', error)
+      }
+    }
+  },
+
+  confirmSensitiveAction(key, label) {
+    const promptMap = {
+      unlock: {
+        title: '确认开锁',
+        content: '请确认车辆周边安全后再执行开锁。'
+      },
+      lock: {
+        title: '确认闭锁',
+        content: '请确认车门已关闭，再执行闭锁。'
+      },
+      trunk: {
+        title: '确认尾箱操作',
+        content: '请确认尾箱后方留有安全距离。'
+      }
+    }
+
+    const prompt = promptMap[key]
+    if (!prompt) {
+      return Promise.resolve(true)
+    }
+
+    return new Promise((resolve) => {
+      wx.showModal({
+        title: prompt.title,
+        content: prompt.content,
+        confirmText: label,
+        success: (result) => resolve(!!result.confirm),
+        fail: () => resolve(false)
+      })
+    })
+  },
+
+  openDeviceManager() {
+    this.handleConnectAction()
+  },
+
+  openSceneTab() {
+    this.navigateToTab('/pages/scene/index')
+  },
+
+  openKeyTab() {
+    this.navigateToTab('/pages/key/index')
+  },
+
+  openVoiceTab() {
+    this.navigateToTab('/pages/mine/index')
+  },
+
+  navigateToTab(url) {
+    if (this.data.deviceDialogVisible) {
+      this.setData({
+        deviceDialogVisible: false
+      })
+    }
+    this.stopDiscoverySession({ silent: true })
+    wx.switchTab({ url })
+  },
+
+  noop() {},
+
+  toggleAmbientLight() {
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先连接蓝牙设备',
+        detail: '连接成功后，才能控制氛围灯开关。'
+      })
+      return
+    }
+
+    const currentEnabled = !!this.data.ambient.enabled
+    const nextEnabled = !currentEnabled
+
+    // 乐观更新 UI
+    this.setData({
+      'ambient.enabled': nextEnabled
+    })
+
+    ble.sendCommand('ambient.switch', { enabled: nextEnabled })
+      .then(() => {
+        this.showPageFeedback({
+          tone: 'success',
+          title: `氛围灯已${nextEnabled ? '开启' : '关闭'}`,
+          detail: '指令已成功下发至设备。'
+        })
+      })
+      .catch((error) => {
+        // 如果发送失败，把开关状态回滚回去
+        this.setData({
+          'ambient.enabled': currentEnabled
+        })
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '发送失败',
+          detail: error.message || '请检查蓝牙连接状态。'
+        })
+      })
+  },
+
+  async handleQuickAction(event) {
+    const { key, label } = event.currentTarget.dataset
+
+    if (!ble.getBleStatus().connected) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先连接蓝牙设备',
+        detail: '连接成功后，才能发送控车指令。'
+      })
+      return
+    }
+
+    const confirmed = await this.confirmSensitiveAction(key, label)
+    if (!confirmed) {
+      return
+    }
+
+    ble.sendCommand(key)
+      .then(() => {
+        this.showPageFeedback({
+          tone: 'success',
+          title: `${label}指令已发送`,
+          detail: '指令已成功下发至设备。'
+        })
+      })
+      .catch((error) => {
+        this.showPageFeedback({
+          tone: 'warn',
+          title: '发送失败',
+          detail: error.message || '请检查蓝牙连接状态。'
+        })
+      })
+  },
+
+})

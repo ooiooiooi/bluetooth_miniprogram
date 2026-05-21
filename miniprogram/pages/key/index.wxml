@@ -1,0 +1,198 @@
+<view class="view-page key-page">
+  <view class="top-safe"></view>
+
+  <view wx:if="{{feedback.visible}}" class="feedback-banner feedback-banner--{{feedback.tone}}">
+    <view>
+      <text class="feedback-banner__title">{{feedback.title}}</text>
+      <text class="feedback-banner__detail">{{feedback.detail}}</text>
+    </view>
+    <text class="feedback-banner__tag">{{feedback.tone === 'success' ? '回执' : (feedback.tone === 'warn' ? '提醒' : '信息')}}</text>
+  </view>
+
+  <view class="page-header panel page-hero">
+    <text class="page-hero__eyebrow">Key Module</text>
+    <text class="page-hero__title">蓝牙钥匙</text>
+    <text class="page-hero__desc">管理蓝牙钥匙、NFC 卡片与临时分享授权。</text>
+  </view>
+
+  <view class="filter-segment">
+    <block wx:for="{{keyFilters}}" wx:key="id">
+      <view
+        class="filter-segment__item {{activeFilter === item.id ? 'filter-segment__item--active' : ''}}"
+        data-filter="{{item.id}}"
+        bindtap="setFilter"
+      >
+        {{item.label}}
+      </view>
+    </block>
+  </view>
+
+  <view wx:if="{{keyList.length > 0}}" class="action-grid">
+    <button class="primary-button action-grid__main" data-title="分享钥匙" bindtap="handleAction">
+      <text>新建分享</text>
+    </button>
+    <button class="ghost-button action-grid__sub" data-title="添加 NFC" bindtap="handleAction">绑定NFC卡</button>
+    <button class="ghost-button action-grid__sub" bindtap="toggleEmergencyMode">{{safety.emergencyMode ? '关闭紧急授权' : '开启紧急授权'}}</button>
+  </view>
+
+  <view class="list-card panel">
+    <view class="section-title">
+      <text>钥匙列表</text>
+      <text data-title="安全码" bindtap="handleAction">安全码 {{safety.safeCode}}</text>
+    </view>
+    <view class="list-card__ribbon">
+      <text class="list-card__ribbon-text">当前筛选 {{activeFilter}}</text>
+      <text class="list-card__ribbon-dot"></text>
+    </view>
+    <block wx:for="{{filteredKeyList}}" wx:key="id">
+      <view class="list-item" data-id="{{item.id}}" bindtap="openKeyDetail">
+        <view class="list-item__main">
+          <text class="list-item__tag">{{item.type}}</text>
+          <text class="list-item__title">{{item.name}}</text>
+          <text class="list-item__meta">{{item.type}} · {{item.owner}}</text>
+        </view>
+        <view class="badge badge--dim">{{item.status}}</view>
+      </view>
+    </block>
+    
+    <view wx:if="{{!keyList.length}}" class="empty-inline">
+      <text class="empty-inline__title">尚未绑定车盒</text>
+      <text class="empty-inline__desc">请先完成车盒的初始绑定，生成您的专属主钥匙。</text>
+      <button class="primary-button" style="margin-top: 24rpx;" data-title="添加 BLE" bindtap="handleAction">绑定车盒</button>
+    </view>
+    <view wx:elif="{{!filteredKeyList.length}}" class="empty-inline">
+      <text class="empty-inline__title">当前筛选下暂无钥匙</text>
+      <text class="empty-inline__desc">没有找到对应的钥匙记录。</text>
+    </view>
+  </view>
+
+  <view wx:if="{{keyList.length > 0}}" class="list-card panel">
+    <view class="section-title">
+      <text>分享记录</text>
+      <text>{{shareRecords.length}} 条</text>
+    </view>
+    <view class="list-card__ribbon">
+      <text class="list-card__ribbon-text">临时授权统一在这里管理有效期</text>
+      <text class="list-card__ribbon-dot"></text>
+    </view>
+    <block wx:for="{{shareRecords}}" wx:key="id">
+      <view class="list-item">
+        <view class="list-item__main">
+          <text class="list-item__tag">临时授权</text>
+          <text class="list-item__title">{{item.name}}</text>
+          <text class="list-item__meta">{{item.target}}</text>
+        </view>
+        <view class="list-item__aside">
+          <view class="badge {{item.period === '待生效' ? 'badge--warn' : 'badge--dim'}}">{{item.period === '待生效' ? '待生效' : '已生效'}}</view>
+          <text class="list-item__time">{{item.period}}</text>
+          <text class="list-item__link" data-id="{{item.id}}" bindtap="openShareEditDialog">编辑授权</text>
+        </view>
+      </view>
+    </block>
+  </view>
+
+  <view wx:if="{{dialogVisible}}" class="dialog-mask" bindtap="closeDialog">
+    <view class="dialog-card panel" catchtap="noop">
+      <view wx:if="{{dialogMode === 'detail' && selectedKey}}">
+        <view class="section-title">
+          <text>钥匙详情</text>
+          <text>{{selectedKey.type}}</text>
+        </view>
+        <view class="dialog-detail">
+          <text class="dialog-detail__tag">{{selectedKey.type}}</text>
+          <text class="dialog-detail__title">{{selectedKey.name}}</text>
+          <text class="dialog-detail__meta">归属 {{selectedKey.owner}}</text>
+          <text class="dialog-detail__meta">状态 {{selectedKey.status}}</text>
+          <text class="dialog-detail__meta">当前设备 {{connection.device}}</text>
+        </view>
+        <view class="action-row">
+          <button class="ghost-button" bindtap="closeDialog">关闭</button>
+          <button class="ghost-button" bindtap="toggleSelectedKeyStatus">{{selectedKeyActionLabel}}</button>
+          <button class="ghost-button ghost-button--warn" bindtap="removeSelectedKey">删除钥匙</button>
+          <button class="primary-button" data-id="{{selectedKey.id}}" bindtap="openShareDialog">新建分享</button>
+        </view>
+      </view>
+
+      <view wx:elif="{{dialogMode === 'share'}}">
+        <view class="section-title">
+          <text>新建分享</text>
+          <text>{{selectedKey ? selectedKey.type : '钥匙'}}</text>
+        </view>
+        <view class="dialog-detail">
+          <text class="dialog-detail__tag">临时授权</text>
+          <text class="dialog-detail__title">{{selectedKey ? selectedKey.name : '未选择钥匙'}}</text>
+          <text class="dialog-detail__meta">将为临时访客生成一条新的分享记录。</text>
+        </view>
+        <view class="form-field">
+          <text class="form-field__label">授权对象</text>
+          <input class="form-field__input" value="{{shareForm.target}}" bindinput="updateShareTarget" placeholder="输入访客名称" />
+          <view class="form-field__meta">
+            <text>建议填写访客备注，便于后续区分授权对象</text>
+            <text>{{shareForm.target.length}} / 16</text>
+          </view>
+        </view>
+        <view class="form-field">
+          <text class="form-field__label">有效期</text>
+          <view class="period-row">
+            <view class="period-chip {{shareForm.period === '永久有效' ? 'period-chip--active' : ''}}" data-period="永久有效" bindtap="chooseSharePeriod">永久有效</view>
+            <view class="period-chip {{shareForm.period === '今日有效' ? 'period-chip--active' : ''}}" data-period="今日有效" bindtap="chooseSharePeriod">今日有效</view>
+            <view class="period-chip {{shareForm.period === '48 小时' ? 'period-chip--active' : ''}}" data-period="48 小时" bindtap="chooseSharePeriod">48 小时</view>
+          </view>
+        </view>
+        <view class="action-row">
+          <button class="ghost-button" bindtap="closeDialog">取消</button>
+          <button class="primary-button" bindtap="createShareRecord">保存分享</button>
+        </view>
+      </view>
+
+      <view wx:elif="{{dialogMode === 'safe-code'}}">
+        <view class="section-title">
+          <text>安全码状态</text>
+          <text>{{safety.safeCode}}</text>
+        </view>
+        <view class="dialog-detail">
+          <text class="dialog-detail__tag">安全校验</text>
+          <text class="dialog-detail__title">安全码保护已开启</text>
+          <text class="dialog-detail__meta">分享钥匙、临时授权和高风险操作会使用安全码校验。</text>
+          <text class="dialog-detail__meta">建议定期更新安全码状态，保持授权可追溯。</text>
+        </view>
+        <view class="action-row">
+          <button class="ghost-button" bindtap="closeDialog">稍后处理</button>
+          <button class="primary-button" bindtap="refreshSafeCode">更新状态</button>
+        </view>
+      </view>
+
+      <view wx:elif="{{dialogMode === 'share-edit' && editingShareRecord}}">
+        <view class="section-title">
+          <text>编辑分享记录</text>
+          <text>{{editingShareRecord.period}}</text>
+        </view>
+        <view class="dialog-detail">
+          <text class="dialog-detail__tag">分享记录</text>
+          <text class="dialog-detail__title">{{editingShareRecord.name}}</text>
+          <text class="dialog-detail__meta">更新授权对象与有效期，让临时分享更可控。</text>
+        </view>
+        <view class="form-field">
+          <text class="form-field__label">授权对象</text>
+          <input class="form-field__input" value="{{shareForm.target}}" bindinput="updateShareTarget" placeholder="输入访客名称" />
+          <view class="form-field__meta">
+            <text>修改后会直接覆盖当前分享记录的授权对象</text>
+            <text>{{shareForm.target.length}} / 16</text>
+          </view>
+        </view>
+        <view class="form-field">
+          <text class="form-field__label">有效期</text>
+          <view class="period-row">
+            <view class="period-chip {{shareForm.period === '永久有效' ? 'period-chip--active' : ''}}" data-period="永久有效" bindtap="chooseSharePeriod">永久有效</view>
+            <view class="period-chip {{shareForm.period === '今日有效' ? 'period-chip--active' : ''}}" data-period="今日有效" bindtap="chooseSharePeriod">今日有效</view>
+            <view class="period-chip {{shareForm.period === '48 小时' ? 'period-chip--active' : ''}}" data-period="48 小时" bindtap="chooseSharePeriod">48 小时</view>
+          </view>
+        </view>
+        <view class="action-row">
+          <button class="ghost-button" bindtap="closeDialog">取消</button>
+          <button class="primary-button" bindtap="updateShareRecord">保存修改</button>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

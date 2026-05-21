@@ -1,0 +1,81 @@
+<view class="view-page guest-page">
+  <view class="top-safe"></view>
+
+  <view wx:if="{{feedback.visible}}" class="feedback-banner feedback-banner--{{feedback.tone}}">
+    <view>
+      <text class="feedback-banner__title">{{feedback.title}}</text>
+      <text class="feedback-banner__detail">{{feedback.detail}}</text>
+    </view>
+  </view>
+
+  <view class="page-header panel page-hero">
+    <text class="page-hero__eyebrow">Guest Module</text>
+    <text class="page-hero__title">访客钥匙</text>
+    <text class="page-hero__desc">管理访客授权与临时控车操作。</text>
+    <view class="page-hero__meta">
+      <text>授权对象 {{guestInfo.target}}</text>
+      <text>有效期 {{guestInfo.period}}</text>
+    </view>
+  </view>
+
+  <view class="panel hero-visual hero-visual--{{heroVisual.tone}}">
+    <view class="hero-visual__main">
+      <text class="hero-visual__title">{{vehicleName}}</text>
+      <text class="hero-visual__desc">{{statusText}}</text>
+    </view>
+    <view class="hero-visual__status">
+      <view class="badge badge--{{connection.stageTone}}">{{connection.stageText}}</view>
+    </view>
+  </view>
+
+  <view class="panel action-grid" wx:if="{{connected}}">
+    <button class="primary-button action-grid__main" data-key="unlock" data-label="开锁" bindtap="handleQuickAction">
+      <text>开锁车辆</text>
+    </button>
+    <button class="ghost-button action-grid__sub" data-key="lock" data-label="闭锁" bindtap="handleQuickAction">闭锁车辆</button>
+    <button class="ghost-button action-grid__sub" data-key="trunk" data-label="尾箱" bindtap="handleQuickAction">开启尾箱</button>
+  </view>
+
+  <view class="panel" wx:if="{{!connected}}">
+    <view class="empty-inline">
+      <text class="empty-inline__title">待连接设备</text>
+      <text class="empty-inline__desc">请靠近车辆并保持蓝牙开启，点击下方按钮连接车辆。</text>
+      <button class="primary-button" style="margin-top: 24rpx;" bindtap="handleConnect">连接车辆</button>
+    </view>
+  </view>
+  
+  <view class="panel" wx:if="{{connected}}">
+     <button class="ghost-button" bindtap="handleDisconnect">断开蓝牙</button>
+  </view>
+
+  <!-- 隐藏的设备选择弹层（简化版） -->
+  <view wx:if="{{deviceDialogVisible}}" class="dialog-mask" bindtap="closeDeviceDialog" catchtouchmove="noop">
+    <view class="dialog-card panel" catchtap="noop">
+      <view class="section-title">
+        <text>选择车辆蓝牙</text>
+        <text bindtap="refreshDiscovery">刷新列表</text>
+      </view>
+      <scroll-view class="device-list" scroll-y catchtouchmove="noop">
+        <block wx:for="{{discoveredDevices}}" wx:key="deviceId">
+          <view class="device-item {{selectedDeviceId === item.deviceId ? 'device-item--active' : ''}}" data-device-id="{{item.deviceId}}" bindtap="selectDevice">
+            <view class="device-item__main">
+              <text class="device-item__name">{{item.name || '未知设备'}}</text>
+              <text class="device-item__signal">信号强度: {{item.RSSI}} dBm</text>
+            </view>
+            <view class="device-item__aside" wx:if="{{selectedDeviceId === item.deviceId}}">
+              <text class="device-item__check">✓</text>
+            </view>
+          </view>
+        </block>
+        <view wx:if="{{!discoveredDevices.length}}" class="empty-inline">
+          <text class="empty-inline__desc">未发现附近车辆蓝牙</text>
+        </view>
+      </scroll-view>
+      <view class="action-row" style="margin-top: 24rpx;">
+        <button class="ghost-button" bindtap="closeDeviceDialog">取消</button>
+        <button class="primary-button" disabled="{{!selectedDeviceId || actionBusy}}" bindtap="confirmSelectedDevice">{{actionBusy ? '连接中...' : '连接设备'}}</button>
+      </view>
+    </view>
+  </view>
+
+</view>
