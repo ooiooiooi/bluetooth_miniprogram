@@ -602,7 +602,10 @@ Page({
     }
     const { mode } = event.currentTarget.dataset
     const app = getApp()
-    this.setData({ selectedMode: mode })
+    this.setData({
+      selectedMode: mode,
+      'ambient.mode': mode
+    })
     app.updateSceneCenter({ ambientMode: mode })
     if (!ble.getBleStatus().connected) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
@@ -639,7 +642,8 @@ Page({
     this.setData({
       selectedColor: color,
       selectedColorLabel: this.getColorLabel(color),
-      selectedColorOption: this.findColorOption(color)
+      selectedColorOption: this.findColorOption(color),
+      'ambient.color': color
     })
     app.updateSceneCenter({ selectedColor: color })
     if (!ble.getBleStatus().connected) {
@@ -674,7 +678,8 @@ Page({
       customColorStyle: this.buildCustomColorStyle(customColor),
       selectedColor: customColor.hex,
       selectedColorLabel: this.getColorLabel(customColor.hex, customColor),
-      selectedColorOption: this.findColorOption(customColor.hex, customColor)
+      selectedColorOption: this.findColorOption(customColor.hex, customColor),
+      'ambient.color': customColor.hex
     })
 
     getApp().updateSceneCenter({
