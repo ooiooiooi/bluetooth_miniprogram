@@ -79,17 +79,17 @@
     <view class="rgb-sliders">
       <view class="rgb-row">
         <text class="rgb-label rgb-label--r">R</text>
-        <slider class="rgb-slider" min="0" max="255" value="{{customColor.red}}" data-channel="red" bindchanging="updateCustomColor" bindchange="updateCustomColor" activeColor="#ff5959" backgroundColor="rgba(255, 89, 89, 0.15)" block-color="#ff5959" block-size="20"/>
+        <slider class="rgb-slider" min="0" max="255" value="{{customColor.red}}" data-channel="red" bindchanging="handleCustomColorChanging" bindchange="handleCustomColorChange" activeColor="#ff5959" backgroundColor="rgba(255, 89, 89, 0.15)" block-color="#ff5959" block-size="20"/>
         <text class="rgb-value">{{customColor.red}}</text>
       </view>
       <view class="rgb-row">
         <text class="rgb-label rgb-label--g">G</text>
-        <slider class="rgb-slider" min="0" max="255" value="{{customColor.green}}" data-channel="green" bindchanging="updateCustomColor" bindchange="updateCustomColor" activeColor="#10c469" backgroundColor="rgba(16, 196, 105, 0.15)" block-color="#10c469" block-size="20"/>
+        <slider class="rgb-slider" min="0" max="255" value="{{customColor.green}}" data-channel="green" bindchanging="handleCustomColorChanging" bindchange="handleCustomColorChange" activeColor="#10c469" backgroundColor="rgba(16, 196, 105, 0.15)" block-color="#10c469" block-size="20"/>
         <text class="rgb-value">{{customColor.green}}</text>
       </view>
       <view class="rgb-row">
         <text class="rgb-label rgb-label--b">B</text>
-        <slider class="rgb-slider" min="0" max="255" value="{{customColor.blue}}" data-channel="blue" bindchanging="updateCustomColor" bindchange="updateCustomColor" activeColor="#3875ff" backgroundColor="rgba(56, 117, 255, 0.15)" block-color="#3875ff" block-size="20"/>
+        <slider class="rgb-slider" min="0" max="255" value="{{customColor.blue}}" data-channel="blue" bindchanging="handleCustomColorChanging" bindchange="handleCustomColorChange" activeColor="#3875ff" backgroundColor="rgba(56, 117, 255, 0.15)" block-color="#3875ff" block-size="20"/>
         <text class="rgb-value">{{customColor.blue}}</text>
       </view>
     </view>

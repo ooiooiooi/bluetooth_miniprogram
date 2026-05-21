@@ -272,6 +272,7 @@ Page({
     },
     brightnessPreview: 80,
     isAdjustingBrightness: false,
+    isAdjustingCustomColor: false,
     actionBusy: false,
     pendingSync: false,
     autoSyncTriggered: false,
@@ -303,7 +304,9 @@ Page({
     const sceneCenter = options.sceneCenter || getApp().getSceneCenterState()
     const vehicleState = options.vehicleState || ble.getVehicleState()
     const selectedColor = vehicleState.ambientColor || sceneCenter.selectedColor || this.data.selectedColor || '冰蓝'
-    const customColor = buildCustomColor(sceneCenter.customAmbientColor || this.data.customColor)
+    const customColor = this.data.isAdjustingCustomColor
+      ? buildCustomColor(this.data.customColor)
+      : buildCustomColor(sceneCenter.customAmbientColor || this.data.customColor)
     const selectedMode = vehicleState.ambientMode || sceneCenter.ambientMode || this.data.selectedMode || '呼吸渐变'
     const brightness = typeof vehicleState.ambientBrightness === 'number'
       ? vehicleState.ambientBrightness
@@ -584,15 +587,33 @@ Page({
     return false
   },
 
-  updateCustomColor(event) {
+  handleCustomColorChanging(event) {
     const channel = event.currentTarget.dataset.channel
     const nextColor = buildCustomColor(Object.assign({}, this.data.customColor, {
       [channel]: Number(event.detail.value)
     }))
 
     this.setData({
+      isAdjustingCustomColor: true,
       customColor: nextColor,
       customColorStyle: this.buildCustomColorStyle(nextColor)
+    })
+  },
+
+  handleCustomColorChange(event) {
+    const channel = event.currentTarget.dataset.channel
+    const nextColor = buildCustomColor(Object.assign({}, this.data.customColor, {
+      [channel]: Number(event.detail.value)
+    }))
+
+    this.setData({
+      isAdjustingCustomColor: false,
+      customColor: nextColor,
+      customColorStyle: this.buildCustomColorStyle(nextColor)
+    })
+
+    getApp().updateSceneCenter({
+      customAmbientColor: nextColor
     })
   },
 
