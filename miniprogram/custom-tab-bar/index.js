@@ -3,6 +3,7 @@
 Component({
   data: {
     selected: 0,
+    themeMode: 'light',
     color: '#8a93a5',
     selectedColor: '#256cff',
     list: [
@@ -52,16 +53,27 @@ Component({
       if (selected >= 0) {
         this.setData({ selected })
       }
+    },
+    refreshTheme() {
+      const app = typeof getApp === 'function' ? getApp() : null
+      const uiState = app && typeof app.getUiState === 'function'
+        ? app.getUiState()
+        : { themeMode: 'light' }
+      this.setData({
+        themeMode: uiState.themeMode || 'light'
+      })
     }
   },
   lifetimes: {
     attached() {
       this.updateSelected()
+      this.refreshTheme()
     }
   },
   pageLifetimes: {
     show() {
       this.updateSelected()
+      this.refreshTheme()
     }
   }
 })

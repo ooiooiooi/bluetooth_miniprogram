@@ -38,10 +38,8 @@ Page({
   feedbackTimer: null,
 
   data: {
-    profile: {
-      nickname: '猫哥车主',
-      vehicleName: '问界 M5'
-    },
+    themeMode: 'light',
+    themeClass: 'theme-light',
     keyFilters: KEY_FILTERS,
     activeFilter: 'all',
     keyList: [],
@@ -91,6 +89,7 @@ Page({
     if (typeof this.getTabBar === 'function' && this.getTabBar()) {
       this.getTabBar().setData({ selected: 1 })
     }
+    this.syncTheme()
     this.bindVehicleState()
     this.refreshPageState()
     this.syncFeedback()
@@ -135,6 +134,14 @@ Page({
     this.syncFeedback()
   },
 
+  syncTheme() {
+    const themeMode = getApp().getUiState().themeMode || 'light'
+    this.setData({
+      themeMode,
+      themeClass: `theme-${themeMode}`
+    })
+  },
+
   bindVehicleState() {
     if (this.vehicleStateUnsubscribe) {
       return
@@ -162,7 +169,8 @@ Page({
     const statistics = buildKeyStatistics(keyCenter.keyList, keyCenter.shareRecords)
 
     this.setData({
-      profile: app.getUserProfile(),
+      themeMode: app.getUiState().themeMode || 'light',
+      themeClass: `theme-${app.getUiState().themeMode || 'light'}`,
       keyList: keyCenter.keyList,
       filteredKeyList,
       shareRecords: keyCenter.shareRecords,

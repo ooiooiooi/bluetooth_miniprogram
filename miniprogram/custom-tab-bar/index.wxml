@@ -1,4 +1,4 @@
-<cover-view class="custom-tab-bar">
+<cover-view class="custom-tab-bar custom-tab-bar--{{themeMode}}">
   <cover-view class="custom-tab-bar__safe">
     <block wx:for="{{list}}" wx:key="pagePath">
       <cover-view

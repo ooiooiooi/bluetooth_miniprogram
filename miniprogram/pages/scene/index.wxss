@@ -181,6 +181,13 @@
   font-family: monospace;
 }
 
+.custom-color-tip {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  line-height: 1.5;
+  color: #8a97ab;
+}
+
 .rgb-row {
   display: flex;
   align-items: center;
@@ -837,4 +844,77 @@
 
 .linkage-brightness__slider {
   margin: 18rpx 0 0;
+}
+
+.theme-dark .scene-hero,
+.theme-dark .mode-card,
+.theme-dark .linkage-card,
+.theme-dark .color-card,
+.theme-dark .custom-color-panel,
+.theme-dark .linkage-rule,
+.theme-dark .linkage-preview,
+.theme-dark .color-swatch,
+.theme-dark .linkage-palette {
+  background: linear-gradient(180deg, rgba(18, 25, 42, 0.98), rgba(14, 20, 35, 0.98));
+  border-color: rgba(114, 132, 172, 0.16);
+  box-shadow: 0 14rpx 30rpx rgba(0, 0, 0, 0.22);
+}
+
+.theme-dark .hero-capsule,
+.theme-dark .hero-capsule__toggle,
+.theme-dark .hero-brightness__mark--active,
+.theme-dark .mode-chip,
+.theme-dark .linkage-count,
+.theme-dark .linkage-rule__toggle,
+.theme-dark .linkage-threshold__btn {
+  background: rgba(88, 109, 150, 0.16);
+  border-color: rgba(114, 132, 172, 0.16);
+  color: #d9e4ff;
+}
+
+.theme-dark .mode-chip--active,
+.theme-dark .linkage-rule__toggle--on,
+.theme-dark .linkage-palette--active,
+.theme-dark .color-swatch--active {
+  border-color: rgba(121, 163, 255, 0.3);
+  box-shadow: 0 12rpx 22rpx rgba(74, 112, 255, 0.12);
+}
+
+.theme-dark .hero-capsule__color,
+.theme-dark .hero-brightness__value,
+.theme-dark .custom-color-title,
+.theme-dark .linkage-preview__title,
+.theme-dark .linkage-summary__title,
+.theme-dark .linkage-rule__title,
+.theme-dark .color-swatch__name,
+.theme-dark .linkage-threshold__value {
+  color: #eef3ff;
+}
+
+.theme-dark .hero-capsule__state,
+.theme-dark .hero-brightness__label,
+.theme-dark .hero-brightness__mark,
+.theme-dark .custom-color-hex,
+.theme-dark .custom-color-tip,
+.theme-dark .rgb-value,
+.theme-dark .linkage-card__subtitle,
+.theme-dark .linkage-preview__detail,
+.theme-dark .linkage-summary__detail,
+.theme-dark .linkage-rule__desc,
+.theme-dark .linkage-color-group__label,
+.theme-dark .linkage-color-group__current-text,
+.theme-dark .linkage-palette__label,
+.theme-dark .color-swatch__desc {
+  color: #95a3c1;
+}
+
+.theme-dark .scene-item__tag,
+.theme-dark .color-swatch__tag {
+  background: rgba(79, 111, 255, 0.18);
+  color: #9bb4ff;
+}
+
+.theme-dark .hero-brightness,
+.theme-dark .linkage-thresholds {
+  border-top-color: rgba(114, 132, 172, 0.16);
 }

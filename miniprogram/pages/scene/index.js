@@ -255,6 +255,8 @@ Page({
   feedbackTimer: null,
 
   data: {
+    themeMode: 'light',
+    themeClass: 'theme-light',
     lightModes,
     ambientColors: AMBIENT_COLOR_OPTIONS,
     linkagePalette: LINKAGE_COLOR_OPTIONS,
@@ -306,16 +308,26 @@ Page({
   },
 
   onLoad() {
+    this.syncTheme()
     this.refreshScenePresets()
+  },
+
+  syncTheme() {
+    const themeMode = getApp().getUiState().themeMode || 'light'
+    this.setData({
+      themeMode,
+      themeClass: `theme-${themeMode}`
+    })
   },
 
   buildScenePatch(options = {}) {
     const sceneCenter = options.sceneCenter || getApp().getSceneCenterState()
     const vehicleState = options.vehicleState || ble.getVehicleState()
     const selectedColor = vehicleState.ambientColor || sceneCenter.selectedColor || this.data.selectedColor || '冰蓝'
+    const savedCustomColor = buildCustomColor(sceneCenter.customAmbientColor || this.data.customColor)
     const customColor = this.data.isAdjustingCustomColor
       ? buildCustomColor(this.data.customColor)
-      : buildCustomColor(sceneCenter.customAmbientColor || this.data.customColor)
+      : savedCustomColor
     const selectedMode = vehicleState.ambientMode || sceneCenter.ambientMode || this.data.selectedMode || '呼吸渐变'
     const brightness = typeof vehicleState.ambientBrightness === 'number'
       ? vehicleState.ambientBrightness
@@ -365,7 +377,7 @@ Page({
         name: '自定义色',
         hex: custom.hex,
         glow: this.getCustomColorGlow(custom),
-        desc: '手动调色'
+        desc: '三原色组合'
       }
     }
 
@@ -398,6 +410,7 @@ Page({
     if (typeof this.getTabBar === 'function' && this.getTabBar()) {
       this.getTabBar().setData({ selected: 2 })
     }
+    this.syncTheme()
     this.bindVehicleState()
     this.refreshScenePresets()
     this.refreshPageState()
@@ -616,14 +629,14 @@ Page({
       [channel]: Number(event.detail.value)
     }))
 
+    getApp().updateSceneCenter({
+      customAmbientColor: nextColor
+    })
+
     this.setData({
       isAdjustingCustomColor: false,
       customColor: nextColor,
       customColorStyle: this.buildCustomColorStyle(nextColor)
-    })
-
-    getApp().updateSceneCenter({
-      customAmbientColor: nextColor
     })
   },
 
@@ -725,7 +738,7 @@ Page({
       this.showPageFeedback({
         tone: 'info',
         title: '自定义颜色已保存',
-        detail: `${customColor.hex} 已保存在本地，下次连接后仍可继续使用。`
+        detail: `${customColor.hex} 已保存在本地，可继续通过基础三原色组合调整。`
       })
       return
     }
@@ -743,7 +756,7 @@ Page({
       this.showPageFeedback({
         tone: 'success',
         title: '自定义颜色已写入',
-        detail: `${customColor.hex} 已写入当前氛围灯状态。`
+        detail: `${customColor.hex} 已写入当前氛围灯状态，属于基础三原色组合色彩。`
       })
       this.setData({ pendingSync: false })
     })

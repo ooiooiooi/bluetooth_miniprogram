@@ -1,4 +1,4 @@
-<view class="view-page key-page">
+<view class="view-page key-page {{themeClass}}">
   <view class="top-safe"></view>
 
   <view wx:if="{{feedback.visible}}" class="feedback-banner feedback-banner--{{feedback.tone}}">

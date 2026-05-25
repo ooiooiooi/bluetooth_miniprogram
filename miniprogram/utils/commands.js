@@ -112,6 +112,12 @@ const COMMANDS = {
     name: 'voice.content',
     code: '0x46',
     label: '播报内容'
+  },
+  speakerSound: {
+    key: 'speakerSound',
+    name: 'speaker.sound',
+    code: '0x47',
+    label: '音效下发'
   }
 }
 

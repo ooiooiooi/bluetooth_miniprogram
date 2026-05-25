@@ -5,6 +5,7 @@ const {
   defaultPresets,
   defaultVoiceTemplates,
   defaultVoiceRules,
+  defaultCustomSoundSlots,
   defaultSmartLinkage,
   defaultKeyActivityFeed,
   defaultSafetyState,
@@ -28,13 +29,97 @@ function normalizeUserProfile(profile = {}) {
   if (nextProfile.signature === 'BLE 优先，稳稳控车') {
     nextProfile.signature = '蓝牙连接后即可控制模块'
   }
-  if (nextProfile.vehicleImage === '车型图片待上传') {
-    nextProfile.vehicleImage = '默认封面'
+  if (nextProfile.vehicleImage === '车型图片待上传' || nextProfile.vehicleImage === '默认封面') {
+    nextProfile.vehicleImage = ''
   }
   if (nextProfile.avatarText === '猫') {
     nextProfile.avatarText = '用'
   }
+  if (!nextProfile.nickname) {
+    nextProfile.nickname = '用户'
+  }
+  nextProfile.avatarUrl = nextProfile.avatarUrl || ''
+  nextProfile.avatarText = `${nextProfile.nickname}`.trim().slice(0, 1) || nextProfile.avatarText || '用'
+  nextProfile.wechatAuthStatus = ['unknown', 'granted', 'denied'].includes(nextProfile.wechatAuthStatus)
+    ? nextProfile.wechatAuthStatus
+    : 'unknown'
+  nextProfile.wechatAuthPrompted = typeof nextProfile.wechatAuthPrompted === 'boolean'
+    ? nextProfile.wechatAuthPrompted
+    : false
   return nextProfile
+}
+
+function normalizeThemeMode(mode) {
+  return mode === 'dark' ? 'dark' : 'light'
+}
+
+function normalizeThemePreference(mode) {
+  if (mode === 'dark' || mode === 'light' || mode === 'auto') {
+    return mode
+  }
+  return 'auto'
+}
+
+function getSystemThemeMode() {
+  try {
+    const systemInfo = typeof wx.getSystemInfoSync === 'function' ? wx.getSystemInfoSync() : {}
+    return normalizeThemeMode(systemInfo && systemInfo.theme)
+  } catch (error) {
+    console.warn('getSystemThemeMode failed', error)
+    return 'light'
+  }
+}
+
+function resolveThemeMode(themePreference) {
+  const normalizedPreference = normalizeThemePreference(themePreference)
+  return normalizedPreference === 'auto'
+    ? getSystemThemeMode()
+    : normalizeThemeMode(normalizedPreference)
+}
+
+function normalizeVoiceRules(rules = {}) {
+  return Object.assign({}, defaultVoiceRules, rules || {})
+}
+
+function normalizeVoiceTemplate(template = {}, index = 0) {
+  return Object.assign({
+    id: `voice-${Date.now()}-${index}`,
+    name: `自定义播报 ${index + 1}`,
+    content: '新的播报内容',
+    category: '自定义',
+    rules: normalizeVoiceRules(),
+    soundBinding: {
+      source: 'preset',
+      soundId: 'welcome',
+      soundName: '迎宾外放'
+    }
+  }, template, {
+    rules: normalizeVoiceRules(template.rules),
+    soundBinding: Object.assign({
+      source: 'preset',
+      soundId: 'welcome',
+      soundName: '迎宾外放'
+    }, template.soundBinding || {})
+  })
+}
+
+function normalizeVoiceTemplates(templates = [], legacyRules = null) {
+  const baseTemplates = Array.isArray(templates) && templates.length ? templates : defaultVoiceTemplates
+  return baseTemplates.map((item, index) => {
+    const nextTemplate = normalizeVoiceTemplate(item, index)
+    if (legacyRules && (!item || !item.rules)) {
+      nextTemplate.rules = normalizeVoiceRules(legacyRules)
+    }
+    return nextTemplate
+  })
+}
+
+function normalizeCustomSoundSlots(slots = []) {
+  const source = Array.isArray(slots) && slots.length ? slots : defaultCustomSoundSlots
+  return defaultCustomSoundSlots.map((defaultSlot) => {
+    const savedSlot = source.find((item) => item && item.id === defaultSlot.id)
+    return Object.assign({}, defaultSlot, savedSlot || {})
+  })
 }
 
 function buildDefaultProtocolCenter() {
@@ -80,12 +165,12 @@ function buildDefaultAppState() {
     },
     sceneCenter: {
       presets: clone(defaultPresets),
-      voiceTemplates: clone(defaultVoiceTemplates),
-      voiceRules: clone(defaultVoiceRules),
+      voiceTemplates: normalizeVoiceTemplates(defaultVoiceTemplates),
       voiceModuleEnabled: true,
       speakerVolume: 70,
       selectedVoiceTemplateId: 'voice-welcome',
       customVoiceContent: '欢迎上车，请系好安全带。',
+      customSoundSlots: normalizeCustomSoundSlots(defaultCustomSoundSlots),
       drivingSoundItems: buildDefaultDrivingSoundItems(),
       selectedColor: '冰蓝',
       customAmbientColor: {
@@ -98,6 +183,10 @@ function buildDefaultAppState() {
       smartLinkage: mergeSmartLinkageConfig(),
       ambientMode: '呼吸渐变',
       ambientBrightness: 80
+    },
+    uiCenter: {
+      themePreference: 'auto',
+      themeMode: resolveThemeMode('auto')
     },
     protocolCenter: buildDefaultProtocolCenter()
   }
@@ -124,9 +213,11 @@ function mergeAppState(savedState = {}) {
         ? savedState.sceneCenter.presets
         : defaults.sceneCenter.presets,
       voiceTemplates: Array.isArray(savedState.sceneCenter && savedState.sceneCenter.voiceTemplates)
-        ? savedState.sceneCenter.voiceTemplates
+        ? normalizeVoiceTemplates(
+          savedState.sceneCenter.voiceTemplates,
+          savedState.sceneCenter && savedState.sceneCenter.voiceRules
+        )
         : defaults.sceneCenter.voiceTemplates,
-      voiceRules: Object.assign({}, defaults.sceneCenter.voiceRules, (savedState.sceneCenter && savedState.sceneCenter.voiceRules) || {}),
       voiceModuleEnabled: typeof (savedState.sceneCenter && savedState.sceneCenter.voiceModuleEnabled) === 'boolean'
         ? savedState.sceneCenter.voiceModuleEnabled
         : defaults.sceneCenter.voiceModuleEnabled,
@@ -135,6 +226,7 @@ function mergeAppState(savedState = {}) {
         : defaults.sceneCenter.speakerVolume,
       selectedVoiceTemplateId: (savedState.sceneCenter && savedState.sceneCenter.selectedVoiceTemplateId) || defaults.sceneCenter.selectedVoiceTemplateId,
       customVoiceContent: (savedState.sceneCenter && savedState.sceneCenter.customVoiceContent) || defaults.sceneCenter.customVoiceContent,
+      customSoundSlots: normalizeCustomSoundSlots(savedState.sceneCenter && savedState.sceneCenter.customSoundSlots),
       drivingSoundItems: Array.isArray(savedState.sceneCenter && savedState.sceneCenter.drivingSoundItems)
         ? savedState.sceneCenter.drivingSoundItems
         : defaults.sceneCenter.drivingSoundItems,
@@ -148,6 +240,20 @@ function mergeAppState(savedState = {}) {
       ambientBrightness: typeof (savedState.sceneCenter && savedState.sceneCenter.ambientBrightness) === 'number'
         ? savedState.sceneCenter.ambientBrightness
         : defaults.sceneCenter.ambientBrightness
+    },
+    uiCenter: {
+      themePreference: normalizeThemePreference(
+        savedState.uiCenter && (
+          savedState.uiCenter.themePreference
+          || savedState.uiCenter.themeMode
+        )
+      ),
+      themeMode: resolveThemeMode(
+        savedState.uiCenter && (
+          savedState.uiCenter.themePreference
+          || savedState.uiCenter.themeMode
+        )
+      )
     },
     protocolCenter: Object.assign({}, defaults.protocolCenter, savedState.protocolCenter || {})
   }
@@ -173,12 +279,12 @@ App({
     },
     sceneCenter: {
       presets: clone(defaultPresets),
-      voiceTemplates: clone(defaultVoiceTemplates),
-      voiceRules: clone(defaultVoiceRules),
+      voiceTemplates: normalizeVoiceTemplates(defaultVoiceTemplates),
       voiceModuleEnabled: true,
       speakerVolume: 70,
       selectedVoiceTemplateId: 'voice-welcome',
       customVoiceContent: '欢迎上车，请系好安全带。',
+      customSoundSlots: normalizeCustomSoundSlots(defaultCustomSoundSlots),
       drivingSoundItems: buildDefaultDrivingSoundItems(),
       selectedColor: '冰蓝',
       customAmbientColor: {
@@ -192,11 +298,16 @@ App({
       ambientMode: '呼吸渐变',
       ambientBrightness: 80
     },
+    uiCenter: {
+      themePreference: 'auto',
+      themeMode: resolveThemeMode('auto')
+    },
     protocolCenter: buildDefaultProtocolCenter()
   },
 
   onLaunch() {
     this.loadAppState()
+    this.bindSystemThemeChange()
     
     // 强制清理历史假数据，测试“首次绑定”流程
     this.globalData.keyCenter.keyList = []
@@ -214,10 +325,26 @@ App({
       this.globalData.userProfile = normalizeUserProfile(nextState.userProfile)
       this.globalData.keyCenter = nextState.keyCenter
       this.globalData.sceneCenter = nextState.sceneCenter
+      this.globalData.uiCenter = nextState.uiCenter
       this.globalData.protocolCenter = nextState.protocolCenter
     } catch (error) {
       console.warn('loadAppState failed', error)
     }
+  },
+
+  bindSystemThemeChange() {
+    if (typeof wx.onThemeChange !== 'function') {
+      return
+    }
+    wx.onThemeChange((result = {}) => {
+      if ((this.globalData.uiCenter && this.globalData.uiCenter.themePreference) !== 'auto') {
+        return
+      }
+      this.globalData.uiCenter = Object.assign({}, this.globalData.uiCenter, {
+        themeMode: normalizeThemeMode(result.theme)
+      })
+      this.persistAppState()
+    })
   },
 
   persistAppState() {
@@ -226,6 +353,7 @@ App({
         userProfile: this.globalData.userProfile,
         keyCenter: this.globalData.keyCenter,
         sceneCenter: this.globalData.sceneCenter,
+        uiCenter: this.globalData.uiCenter,
         protocolCenter: this.globalData.protocolCenter
       })
     } catch (error) {
@@ -348,12 +476,12 @@ App({
     const templates = Array.isArray(this.globalData.sceneCenter.voiceTemplates)
       ? this.globalData.sceneCenter.voiceTemplates
       : []
-    const createdTemplate = Object.assign({
+    const createdTemplate = normalizeVoiceTemplate(Object.assign({
       id: `voice-${Date.now()}`,
       name: `自定义播报 ${templates.length + 1}`,
       content: '新的播报内容',
       category: '自定义'
-    }, template)
+    }, template), templates.length)
     this.globalData.sceneCenter.voiceTemplates = [createdTemplate, ...templates]
     this.persistAppState()
     return clone(createdTemplate)
@@ -374,17 +502,34 @@ App({
   },
 
   updateSceneCenter(patch = {}) {
-    this.globalData.sceneCenter = Object.assign({}, this.globalData.sceneCenter, patch)
+    const nextPatch = Object.assign({}, patch)
+    if (nextPatch.voiceTemplates) {
+      nextPatch.voiceTemplates = normalizeVoiceTemplates(nextPatch.voiceTemplates)
+    }
+    if (nextPatch.customSoundSlots) {
+      nextPatch.customSoundSlots = normalizeCustomSoundSlots(nextPatch.customSoundSlots)
+    }
+    this.globalData.sceneCenter = Object.assign({}, this.globalData.sceneCenter, nextPatch)
     this.persistAppState()
     return this.getSceneCenterState()
   },
 
-  updateVoiceRule(ruleKey, enabled) {
-    this.globalData.sceneCenter.voiceRules = Object.assign({}, this.globalData.sceneCenter.voiceRules || {}, {
-      [ruleKey]: enabled
+  getUiState() {
+    const fallbackPreference = 'auto'
+    return clone(this.globalData.uiCenter || {
+      themePreference: fallbackPreference,
+      themeMode: resolveThemeMode(fallbackPreference)
+    })
+  },
+
+  setThemeMode(themeMode) {
+    const themePreference = normalizeThemePreference(themeMode)
+    this.globalData.uiCenter = Object.assign({}, this.globalData.uiCenter, {
+      themePreference,
+      themeMode: resolveThemeMode(themePreference)
     })
     this.persistAppState()
-    return this.getSceneCenterState()
+    return this.getUiState()
   },
 
   showFeedback(options = {}) {

@@ -32,6 +32,12 @@ function getDefaultVehicleState() {
     speakerVolume: 70,
     selectedVoiceTemplateId: 'voice-welcome',
     customVoiceContent: '欢迎上车，请系好安全带。',
+    speakerSound: {
+      source: 'preset',
+      soundId: 'welcome',
+      soundName: '迎宾外放',
+      fileName: ''
+    },
     voiceRules: {
       doorOpen: true,
       doorClose: true,

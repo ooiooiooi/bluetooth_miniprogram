@@ -295,3 +295,42 @@
   background: linear-gradient(180deg, #fff7f7, #fff0f0);
   border-color: rgba(241, 206, 206, 0.92);
 }
+
+.theme-dark .page-header,
+.theme-dark .list-card,
+.theme-dark .dialog-card,
+.theme-dark .list-item,
+.theme-dark .filter-segment {
+  background: linear-gradient(180deg, rgba(18, 25, 42, 0.98), rgba(14, 20, 35, 0.98));
+  box-shadow: 0 16rpx 32rpx rgba(0, 0, 0, 0.22);
+  border-color: rgba(114, 132, 172, 0.16);
+}
+
+.theme-dark .list-item__title,
+.theme-dark .dialog-detail__title {
+  color: #eef3ff;
+}
+
+.theme-dark .list-card__ribbon-text,
+.theme-dark .list-item__meta,
+.theme-dark .list-item__time,
+.theme-dark .dialog-detail__meta,
+.theme-dark .form-field__label,
+.theme-dark .form-field__meta {
+  color: #95a3c1;
+}
+
+.theme-dark .filter-segment__item {
+  color: #9ba8c3;
+}
+
+.theme-dark .filter-segment__item--active {
+  background: rgba(79, 111, 255, 0.18);
+  color: #9bb4ff;
+}
+
+.theme-dark .form-field__input {
+  background: rgba(92, 112, 148, 0.14);
+  color: #d9e4ff;
+  border-color: rgba(114, 132, 172, 0.16);
+}

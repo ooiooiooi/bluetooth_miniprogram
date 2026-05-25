@@ -11,8 +11,11 @@ const defaultProfile = {
   signature: '蓝牙连接后即可控制模块',
   vehicleName: '',
   vehicleAlias: '',
-  vehicleImage: '默认封面',
-  avatarText: '用'
+  vehicleImage: '',
+  avatarText: '用',
+  avatarUrl: '',
+  wechatAuthStatus: 'unknown',
+  wechatAuthPrompted: false
 }
 
 const defaultKeyList = [
@@ -39,10 +42,78 @@ const defaultPresets = [
 ]
 
 const defaultVoiceTemplates = [
-  { id: 'voice-welcome', name: '上车欢迎', content: '欢迎上车，请系好安全带。', category: '车内播报' },
-  { id: 'voice-door-open', name: '开门提醒', content: '车门已打开，请注意周边环境。', category: '开门播报' },
-  { id: 'voice-door-close', name: '关门提醒', content: '车门已关闭，可以准备出发。', category: '关门播报' },
-  { id: 'voice-lock', name: '闭锁提醒', content: '车辆已闭锁，请确认钥匙随身携带。', category: '闭锁播报' }
+  {
+    id: 'voice-welcome',
+    name: '上车欢迎',
+    content: '欢迎上车，请系好安全带。',
+    category: '车内播报',
+    rules: {
+      doorOpen: false,
+      doorClose: false,
+      lock: false,
+      unlock: false,
+      welcome: true
+    },
+    soundBinding: {
+      source: 'preset',
+      soundId: 'welcome',
+      soundName: '迎宾外放'
+    }
+  },
+  {
+    id: 'voice-door-open',
+    name: '开门提醒',
+    content: '车门已打开，请注意周边环境。',
+    category: '开门播报',
+    rules: {
+      doorOpen: true,
+      doorClose: false,
+      lock: false,
+      unlock: false,
+      welcome: false
+    },
+    soundBinding: {
+      source: 'preset',
+      soundId: 'horn-soft',
+      soundName: '礼貌提醒'
+    }
+  },
+  {
+    id: 'voice-door-close',
+    name: '关门提醒',
+    content: '车门已关闭，可以准备出发。',
+    category: '关门播报',
+    rules: {
+      doorOpen: false,
+      doorClose: true,
+      lock: false,
+      unlock: false,
+      welcome: false
+    },
+    soundBinding: {
+      source: 'preset',
+      soundId: 'find-car',
+      soundName: '寻车提示'
+    }
+  },
+  {
+    id: 'voice-lock',
+    name: '闭锁提醒',
+    content: '车辆已闭锁，请确认钥匙随身携带。',
+    category: '闭锁播报',
+    rules: {
+      doorOpen: false,
+      doorClose: false,
+      lock: true,
+      unlock: true,
+      welcome: false
+    },
+    soundBinding: {
+      source: 'preset',
+      soundId: 'warning',
+      soundName: '安全警示'
+    }
+  }
 ]
 
 const defaultVoiceRules = {
@@ -91,6 +162,11 @@ const defaultSmartLinkage = {
   }
 }
 
+const defaultCustomSoundSlots = [
+  { id: 'custom-1', name: '自定义音效 1', status: '待上传', fileName: '未选择文件', tempFilePath: '' },
+  { id: 'custom-2', name: '自定义音效 2', status: '待上传', fileName: '未选择文件', tempFilePath: '' }
+]
+
 const defaultDevices = [
   { id: 1, name: '猫哥车盒 Pro', status: '已连接', signal: 'RSSI -58' },
   { id: 2, name: '副驾驶 NFC 模块', status: '待配对', signal: '未启用' }
@@ -121,6 +197,7 @@ module.exports = {
   defaultPresets,
   defaultVoiceTemplates,
   defaultVoiceRules,
+  defaultCustomSoundSlots,
   defaultSmartLinkage,
   defaultDevices,
   defaultKeyActivityFeed,

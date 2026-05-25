@@ -1,4 +1,4 @@
-<view class="view-page scene-page">
+<view class="view-page scene-page {{themeClass}}">
   <view class="top-safe"></view>
 
   <view wx:if="{{feedback.visible}}" class="feedback-banner feedback-banner--{{feedback.tone}}">
@@ -73,6 +73,7 @@
         <text class="scene-item__tag">自定义颜色</text>
         <text class="custom-color-title">自定义调色板</text>
         <text class="custom-color-hex">{{customColor.hex}}</text>
+        <text class="custom-color-tip">自定义颜色是基础三原色的组合色彩哦</text>
       </view>
     </view>
 

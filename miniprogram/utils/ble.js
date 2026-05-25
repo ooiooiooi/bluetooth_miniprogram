@@ -429,6 +429,18 @@ function createMockVehicleDelta(commandName, payload = {}) {
     }
   }
 
+  if (meta.name === 'speaker.sound') {
+    return {
+      speakerSound: {
+        source: payload.source || 'preset',
+        soundId: payload.soundId || '',
+        soundName: payload.soundName || current.recentSpeakerPreset,
+        fileName: payload.fileName || ''
+      },
+      recentSpeakerPreset: payload.soundName || current.recentSpeakerPreset
+    }
+  }
+
   return {}
 }
 

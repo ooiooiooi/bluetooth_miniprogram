@@ -1,4 +1,4 @@
-<view class="view-page home-page">
+<view class="view-page home-page {{themeClass}}">
   <view class="top-safe"></view>
 
   <view wx:if="{{feedback.visible}}" class="feedback-banner feedback-banner--{{feedback.tone}}">
@@ -13,7 +13,32 @@
     <view class="home-reference__header">
       <view class="home-reference__headline">
         <text class="home-reference__eyebrow">Bluetooth Mini</text>
-        <text class="home-reference__brand">{{vehicle.alias || '猫哥车盒'}}</text>
+        <view class="home-reference__title-row">
+          <button class="home-reference__avatar-button" open-type="chooseAvatar" bindchooseavatar="handleChooseWechatAvatar" hover-class="none">
+            <image wx:if="{{vehicle.avatarUrl}}" class="home-reference__avatar" src="{{vehicle.avatarUrl}}" mode="aspectFill"></image>
+            <view wx:else class="home-reference__avatar home-reference__avatar--text">{{vehicle.avatarText}}</view>
+          </button>
+          <view class="home-reference__title-copy">
+            <view class="home-reference__brand-editor">
+              <input
+                class="home-reference__nickname-input"
+                type="nickname"
+                maxlength="16"
+                value="{{vehicle.ownerName === '用户' ? '' : vehicle.ownerName}}"
+                placeholder="微信昵称"
+                placeholder-class="home-reference__nickname-placeholder"
+                confirm-type="done"
+                bindblur="handleWechatNicknameBlur"
+                bindconfirm="handleWechatNicknameBlur"
+              />
+              <text class="home-reference__brand-suffix">的座驾</text>
+            </view>
+            <text wx:if="{{!vehicle.avatarUrl || vehicle.ownerName === '用户'}}" class="home-reference__brand-tip">点头像和昵称，使用微信原生填写</text>
+          </view>
+          <view class="home-reference__theme-switch" bindtap="toggleThemeMode">
+            <text class="home-reference__theme-icon">{{themeMode === 'dark' ? '日' : '夜'}}</text>
+          </view>
+        </view>
       </view>
     </view>
 
@@ -50,6 +75,9 @@
     </view>
 
     <view class="vehicle-stage vehicle-stage--{{heroVisual.tone}}">
+      <view class="vehicle-stage__upload" bindtap="uploadVehicleImage">
+        {{vehicle.coverImage ? '更换' : '上传'}}
+      </view>
       <view class="vehicle-stage__frame"></view>
       <view class="vehicle-stage__halo"></view>
       <view class="vehicle-stage__grid"></view>
@@ -57,6 +85,12 @@
       <view class="vehicle-stage__orb"></view>
       <view class="vehicle-stage__platform"></view>
       <view class="vehicle-stage__shadow"></view>
+      <image
+        wx:if="{{vehicle.coverImage}}"
+        class="vehicle-stage__custom-cover"
+        src="{{vehicle.coverImage}}"
+        mode="aspectFit"
+      ></image>
       <view class="vehicle-stage__floating vehicle-stage__floating--left">
         <text class="vehicle-stage__floating-label">氛围灯</text>
         <text class="vehicle-stage__floating-value">{{ambient.enabled ? ambient.color : '未开启'}}</text>
@@ -65,7 +99,7 @@
         <text class="vehicle-stage__floating-label">蓝牙钥匙</text>
         <text class="vehicle-stage__floating-value">{{keySummary.bleCount}} 把可用</text>
       </view>
-      <view class="vehicle-body {{heroVisual.climateGlow ? 'vehicle-body--climate' : ''}} {{heroVisual.trunkOpen ? 'vehicle-body--trunk' : ''}}">
+      <view wx:if="{{!vehicle.coverImage}}" class="vehicle-body {{heroVisual.climateGlow ? 'vehicle-body--climate' : ''}} {{heroVisual.trunkOpen ? 'vehicle-body--trunk' : ''}}">
         <view class="vehicle-body__roof"></view>
         <view class="vehicle-body__glass"></view>
         <view class="vehicle-body__reflection"></view>
@@ -136,13 +170,13 @@
     </view>
 
     <view class="home-card-stack">
-      <view class="home-card home-card--device" bindtap="openDeviceManager">
+      <view class="home-card home-card--device" bindtap="openKeyTab">
         <view class="home-card__title-row">
-          <text class="home-card__icon">连</text>
-          <text class="home-card__title">设备</text>
+          <text class="home-card__icon">触</text>
+          <text class="home-card__title">NFC</text>
         </view>
-        <text class="home-card__minor">{{vehicle.connection}}</text>
-        <text class="home-card__sub">{{vehicle.device || '未选择设备'}}</text>
+        <text class="home-card__minor">{{keySummary.nfcCount}} 张可用</text>
+        <text class="home-card__sub">{{keySummary.nfcCount > 0 ? '已同步门禁与贴卡启动车辆' : '点击前往绑定 NFC 卡片'}}</text>
       </view>
 
       <view class="home-card home-card--voice" bindtap="openVoiceTab">

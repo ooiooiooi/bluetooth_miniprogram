@@ -23,8 +23,8 @@ const PRESET_SOUND_ITEMS = [
 ]
 
 const CUSTOM_SOUND_SLOTS = [
-  { id: 'custom-1', name: '自定义音效 1', status: '待上传', fileName: '未选择文件' },
-  { id: 'custom-2', name: '自定义音效 2', status: '待上传', fileName: '未选择文件' }
+  { id: 'custom-1', name: '自定义音效 1', status: '待上传', fileName: '未选择文件', tempFilePath: '' },
+  { id: 'custom-2', name: '自定义音效 2', status: '待上传', fileName: '未选择文件', tempFilePath: '' }
 ]
 
 const DRIVING_SOUND_ITEMS = [
@@ -36,6 +36,11 @@ const DRIVING_SOUND_ITEMS = [
 ]
 
 const VOICE_CONTENT_LIMIT = 48
+const DEFAULT_TEMPLATE_SOUND = {
+  source: 'preset',
+  soundId: 'welcome',
+  soundName: '迎宾外放'
+}
 
 function normalizeFeedback(feedback = {}) {
   const tone = feedback.tone || 'info'
@@ -48,7 +53,21 @@ function normalizeFeedback(feedback = {}) {
 }
 
 function normalizeVoiceTemplates(templates = []) {
-  return Array.isArray(templates) ? templates : []
+  if (!Array.isArray(templates)) {
+    return []
+  }
+
+  return templates.map((item, index) => Object.assign({
+    id: `voice-${Date.now()}-${index}`,
+    name: `自定义播报 ${index + 1}`,
+    content: '新的播报内容',
+    category: '自定义',
+    rules: normalizeVoiceRules(),
+    soundBinding: DEFAULT_TEMPLATE_SOUND
+  }, item, {
+    rules: normalizeVoiceRules(item && item.rules),
+    soundBinding: normalizeSoundBinding(item && item.soundBinding)
+  }))
 }
 
 function normalizeVoiceRules(rules = {}) {
@@ -65,6 +84,40 @@ function getTemplateDisplayName(template) {
   return template ? template.name : '待选择模板'
 }
 
+function normalizeSoundBinding(binding = {}) {
+  return Object.assign({}, DEFAULT_TEMPLATE_SOUND, binding || {})
+}
+
+function normalizeCustomSoundSlots(slots = []) {
+  const source = Array.isArray(slots) && slots.length ? slots : CUSTOM_SOUND_SLOTS
+  return CUSTOM_SOUND_SLOTS.map((defaultSlot) => {
+    const savedSlot = source.find((item) => item && item.id === defaultSlot.id)
+    return Object.assign({}, defaultSlot, savedSlot || {})
+  })
+}
+
+function getSoundMeta(soundBinding = DEFAULT_TEMPLATE_SOUND, customSoundSlots = CUSTOM_SOUND_SLOTS) {
+  if (soundBinding.source === 'custom') {
+    const slot = customSoundSlots.find((item) => item.id === soundBinding.soundId)
+    return {
+      source: 'custom',
+      id: soundBinding.soundId,
+      name: soundBinding.soundName || (slot && slot.name) || '自定义音效',
+      fileName: slot && slot.fileName ? slot.fileName : '未选择文件',
+      status: slot && slot.status ? slot.status : '待上传'
+    }
+  }
+
+  const preset = PRESET_SOUND_ITEMS.find((item) => item.id === soundBinding.soundId)
+  return {
+    source: 'preset',
+    id: soundBinding.soundId,
+    name: soundBinding.soundName || (preset && preset.name) || '迎宾外放',
+    fileName: '',
+    status: '预置'
+  }
+}
+
 function normalizeDrivingSoundItems(items = []) {
   if (!Array.isArray(items) || !items.length) {
     return DRIVING_SOUND_ITEMS
@@ -79,6 +132,8 @@ function normalizeDrivingSoundItems(items = []) {
 Page({
   feedbackTimer: null,
   data: {
+    themeMode: 'light',
+    themeClass: 'theme-light',
     voiceRuleItems: VOICE_RULE_ITEMS,
     quickVoiceSnippets: QUICK_VOICE_SNIPPETS,
     presetSounds: PRESET_SOUND_ITEMS,
@@ -87,6 +142,13 @@ Page({
     voiceContentLimit: VOICE_CONTENT_LIMIT,
     voiceTemplates: [],
     selectedVoiceTemplateId: 'voice-welcome',
+    selectedTemplateSound: {
+      source: 'preset',
+      id: 'welcome',
+      name: '迎宾外放',
+      fileName: '',
+      status: '预置'
+    },
     customVoiceContent: '',
     speaker: {
       volume: 70,
@@ -130,6 +192,7 @@ Page({
     if (typeof this.getTabBar === 'function' && this.getTabBar()) {
       this.getTabBar().setData({ selected: 3 })
     }
+    this.syncTheme()
     this.refreshPageState()
     this.syncFeedback()
   },
@@ -171,6 +234,41 @@ Page({
     this.syncFeedback()
   },
 
+  syncTheme() {
+    const themeMode = getApp().getUiState().themeMode || 'light'
+    this.setData({
+      themeMode,
+      themeClass: `theme-${themeMode}`
+    })
+  },
+
+  getSelectedTemplate() {
+    return this.data.voiceTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId) || null
+  },
+
+  persistVoiceTemplates(nextTemplates, extraPatch = {}) {
+    return getApp().updateSceneCenter(Object.assign({
+      voiceTemplates: nextTemplates
+    }, extraPatch))
+  },
+
+  updateSelectedTemplateConfig(patch = {}) {
+    const nextTemplates = this.data.voiceTemplates.map((item) => {
+      if (item.id !== this.data.selectedVoiceTemplateId) {
+        return item
+      }
+      return Object.assign({}, item, patch)
+    })
+    const updatedTemplate = nextTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId) || null
+    this.setData({
+      voiceTemplates: nextTemplates
+    })
+    this.persistVoiceTemplates(nextTemplates, {
+      customVoiceContent: updatedTemplate ? updatedTemplate.content : this.data.customVoiceContent
+    })
+    return updatedTemplate
+  },
+
   refreshPageState() {
     const app = getApp()
     const bleStatus = ble.getBleStatus()
@@ -178,8 +276,8 @@ Page({
     const rawSceneCenter = app.getSceneCenterState() || {}
     const sceneCenter = Object.assign({}, rawSceneCenter, {
       voiceTemplates: normalizeVoiceTemplates(rawSceneCenter.voiceTemplates),
-      voiceRules: normalizeVoiceRules(rawSceneCenter.voiceRules),
       customVoiceContent: rawSceneCenter.customVoiceContent || '',
+      customSoundSlots: normalizeCustomSoundSlots(rawSceneCenter.customSoundSlots),
       drivingSoundItems: normalizeDrivingSoundItems(rawSceneCenter.drivingSoundItems),
       selectedVoiceTemplateId: rawSceneCenter.selectedVoiceTemplateId || 'voice-welcome',
       voiceModuleEnabled: typeof rawSceneCenter.voiceModuleEnabled === 'boolean' ? rawSceneCenter.voiceModuleEnabled : true,
@@ -187,13 +285,22 @@ Page({
     })
     const vehicleState = ble.getVehicleState()
     const selectedTemplate = sceneCenter.voiceTemplates.find((item) => item.id === sceneCenter.selectedVoiceTemplateId)
+    const activeRules = normalizeVoiceRules(selectedTemplate && selectedTemplate.rules)
+    const selectedTemplateSound = getSoundMeta(
+      normalizeSoundBinding(selectedTemplate && selectedTemplate.soundBinding),
+      sceneCenter.customSoundSlots
+    )
 
     this.setData({
+      themeMode: app.getUiState().themeMode || 'light',
+      themeClass: `theme-${app.getUiState().themeMode || 'light'}`,
       voiceTemplates: sceneCenter.voiceTemplates,
       selectedVoiceTemplateId: sceneCenter.selectedVoiceTemplateId,
-      customVoiceContent: sceneCenter.customVoiceContent,
+      selectedTemplateSound,
+      customVoiceContent: (selectedTemplate && selectedTemplate.content) || sceneCenter.customVoiceContent,
+      customSoundSlots: sceneCenter.customSoundSlots,
       drivingSoundItems: sceneCenter.drivingSoundItems,
-      voiceRules: sceneCenter.voiceRules,
+      voiceRules: activeRules,
       'speaker.volume': sceneCenter.speakerVolume,
       'speaker.moduleEnabled': sceneCenter.voiceModuleEnabled,
       'speaker.status': vehicleState.speakerStatus || '空闲中',
@@ -273,6 +380,8 @@ Page({
     }
 
     const template = this.data.voiceTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId)
+    const soundBinding = normalizeSoundBinding(template && template.soundBinding)
+    const soundMeta = getSoundMeta(soundBinding, this.data.customSoundSlots)
     const content = silent
       ? ((this.data.customVoiceContent || '').trim().slice(0, VOICE_CONTENT_LIMIT))
       : (this.getValidatedVoiceContent() || '')
@@ -302,6 +411,12 @@ Page({
             templateName: template ? template.name : '自定义播报'
           })
         }
+        await ble.sendCommand('speakerSound', {
+          source: soundBinding.source,
+          soundId: soundBinding.soundId,
+          soundName: soundMeta.name,
+          fileName: soundMeta.fileName
+        })
       })
       this.setData({ pendingSync: false })
       if (silent) {
@@ -313,7 +428,7 @@ Page({
         this.showPageFeedback({
           tone: 'success',
           title: '配置已同步',
-          detail: '当前语音模板、规则与模块配置已同步到设备。'
+          detail: '当前语音模板、规则开关、音效绑定与模块配置已同步到设备。'
         })
       }
     } catch (error) {
@@ -375,6 +490,8 @@ Page({
     this.setData({
       selectedVoiceTemplateId: template.id,
       customVoiceContent: template.content,
+      voiceRules: normalizeVoiceRules(template.rules),
+      selectedTemplateSound: getSoundMeta(template.soundBinding, this.data.customSoundSlots),
       'speaker.recent': template.name
     })
     if (!ble.getBleStatus().connected) {
@@ -396,10 +513,15 @@ Page({
         content: template.content,
         templateName: template.name
       })
+      await ble.sendCommand('speakerSound', {
+        source: template.soundBinding.source,
+        soundId: template.soundBinding.soundId,
+        soundName: template.soundBinding.soundName
+      })
       this.showPageFeedback({
         tone: 'success',
         title: '播报模板已切换',
-        detail: '后续播报会按当前模板和内容执行。'
+        detail: '后续播报会按当前模板、规则开关和绑定音效执行。'
       })
       this.setData({ pendingSync: false })
     })
@@ -411,9 +533,7 @@ Page({
     this.setData({
       customVoiceContent: content
     })
-    getApp().updateSceneCenter({
-      customVoiceContent: content
-    })
+    this.updateSelectedTemplateConfig({ content })
   },
 
   insertQuickVoiceSnippet(event) {
@@ -423,9 +543,7 @@ Page({
     this.setData({
       customVoiceContent: merged
     })
-    getApp().updateSceneCenter({
-      customVoiceContent: merged
-    })
+    this.updateSelectedTemplateConfig({ content: merged })
   },
 
   async pushVoiceContent() {
@@ -447,10 +565,16 @@ Page({
         content,
         templateName: template ? template.name : '自定义播报'
       })
+      await ble.sendCommand('speakerSound', {
+        source: this.data.selectedTemplateSound.source,
+        soundId: this.data.selectedTemplateSound.id,
+        soundName: this.data.selectedTemplateSound.name,
+        fileName: this.data.selectedTemplateSound.fileName
+      })
       this.showPageFeedback({
         tone: 'success',
-        title: '播报内容已写入',
-        detail: '控制模块会使用这条内容进行语音播报。'
+        title: '播报模板已写入',
+        detail: '控制模块会使用当前内容、规则开关和绑定音效执行播报。'
       })
       this.setData({ pendingSync: false })
     })
@@ -477,7 +601,13 @@ Page({
     const createdTemplate = app.addVoiceTemplate({
       name: `自定义播报 ${this.data.voiceTemplates.length + 1}`,
       content,
-      category: '自定义'
+      category: '自定义',
+      rules: normalizeVoiceRules(this.data.voiceRules),
+      soundBinding: normalizeSoundBinding({
+        source: this.data.selectedTemplateSound.source,
+        soundId: this.data.selectedTemplateSound.id,
+        soundName: this.data.selectedTemplateSound.name
+      })
     })
     app.updateSceneCenter({
       selectedVoiceTemplateId: createdTemplate.id,
@@ -523,10 +653,14 @@ Page({
     }
     const { rule } = event.currentTarget.dataset
     const enabled = !this.data.voiceRules[rule]
-    const app = getApp()
-    app.updateVoiceRule(rule, enabled)
+    const nextRules = Object.assign({}, this.data.voiceRules, {
+      [rule]: enabled
+    })
+    this.updateSelectedTemplateConfig({
+      rules: nextRules
+    })
     this.setData({
-      [`voiceRules.${rule}`]: enabled
+      voiceRules: nextRules
     })
     if (!ble.getBleStatus().connected) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
@@ -546,7 +680,7 @@ Page({
       this.showPageFeedback({
         tone: 'success',
         title: enabled ? '规则已开启' : '规则已关闭',
-        detail: '事件播报规则已同步到控制模块。'
+        detail: '当前模板的规则开关已同步到控制模块。'
       })
       this.setData({ pendingSync: false })
     })
@@ -763,20 +897,22 @@ Page({
       return
     }
 
-    const applyFile = (fileName) => {
+    const applyFile = (fileName, tempFilePath = '') => {
       const nextSlots = this.data.customSoundSlots.map((item) => (
         item.id === id
           ? Object.assign({}, item, {
             status: '已上传',
-            fileName: fileName || '自定义音效文件'
+            fileName: fileName || '自定义音效文件',
+            tempFilePath: tempFilePath || ''
           })
           : item
       ))
       this.setData({ customSoundSlots: nextSlots })
+      getApp().updateSceneCenter({ customSoundSlots: nextSlots })
       this.showPageFeedback({
         tone: 'success',
         title: '自定义音效已保存',
-        detail: `${slot.name} 已上传，可继续外放或写入控制模块。`
+        detail: `${slot.name} 已上传，可设为模板音效或下发到控制模块。`
       })
     }
 
@@ -786,7 +922,7 @@ Page({
         type: 'file',
         success: (result) => {
           const file = result.tempFiles && result.tempFiles[0]
-          applyFile(file && file.name)
+          applyFile(file && file.name, file && file.path)
         },
         fail: () => {
           applyFile('演示音效.mp3')
@@ -831,6 +967,66 @@ Page({
         tone: 'success',
         title: '自定义音效已开始外放',
         detail: `${slot.name} 正在播放，当前文件为 ${slot.fileName}。`
+      })
+    })
+    this.refreshPageState()
+  },
+
+  selectTemplateSound(event) {
+    const { id, source } = event.currentTarget.dataset
+    const soundMeta = getSoundMeta({
+      source,
+      soundId: id
+    }, this.data.customSoundSlots)
+    this.setData({
+      selectedTemplateSound: soundMeta
+    })
+    this.updateSelectedTemplateConfig({
+      soundBinding: {
+        source,
+        soundId: id,
+        soundName: soundMeta.name
+      }
+    })
+    this.showPageFeedback({
+      tone: 'info',
+      title: '模板音效已更新',
+      detail: `${soundMeta.name} 已绑定到当前播报模板。`
+    })
+  },
+
+  async sendSoundToDevice(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    if (!this.ensureConnected()) {
+      return
+    }
+    const { id, source } = event.currentTarget.dataset
+    const soundMeta = getSoundMeta({
+      source,
+      soundId: id
+    }, this.data.customSoundSlots)
+    if (source === 'custom' && soundMeta.status !== '已上传') {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先上传音效',
+        detail: `${soundMeta.name} 还没有可下发的音频文件。`
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      await ble.sendCommand('speakerSound', {
+        source,
+        soundId: id,
+        soundName: soundMeta.name,
+        fileName: soundMeta.fileName
+      })
+      this.showPageFeedback({
+        tone: 'success',
+        title: '音效已下发',
+        detail: `${soundMeta.name} 已下发到设备，可用于后续播报或事件提示。`
       })
     })
     this.refreshPageState()

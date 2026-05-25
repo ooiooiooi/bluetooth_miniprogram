@@ -12,8 +12,8 @@
   display: flex;
   align-items: center;
   justify-content: space-around;
-  height: 98rpx;
-  padding-bottom: env(safe-area-inset-bottom);
+  min-height: 108rpx;
+  padding-bottom: calc(env(safe-area-inset-bottom) + 8rpx);
 }
 
 .custom-tab-bar__item {
@@ -44,4 +44,17 @@
 .custom-tab-bar__label--active {
   color: #007AFF;
   font-weight: 600;
+}
+
+.custom-tab-bar--dark {
+  background: #101521;
+  border-top-color: rgba(255, 255, 255, 0.06);
+}
+
+.custom-tab-bar--dark .custom-tab-bar__label {
+  color: #7f8aa6;
+}
+
+.custom-tab-bar--dark .custom-tab-bar__label--active {
+  color: #79a3ff;
 }

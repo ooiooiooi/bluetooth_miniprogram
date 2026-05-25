@@ -8,8 +8,9 @@ Page({
   refreshBleStatusTimer: null,
   feedbackTimer: null,
   actionVisualTimer: null,
-
   data: {
+    themeMode: 'light',
+    themeClass: 'theme-light',
     statusText: '蓝牙已连接，可正常控制',
     actionBusy: false,
     refreshBusy: false,
@@ -59,6 +60,10 @@ Page({
     vehicle: {
       name: '',
       alias: '猫哥车盒专属座驾',
+      avatarUrl: '',
+      avatarText: '用',
+      ownerName: '用户',
+      coverImage: '',
       authorization: '待连接',
       connection: '蓝牙未连接',
       device: '未选择设备',
@@ -126,6 +131,7 @@ Page({
     if (typeof this.getTabBar === 'function' && this.getTabBar()) {
       this.getTabBar().setData({ selected: 0 })
     }
+    this.syncTheme()
     this.bindVehicleState()
     this.initializeBle()
     this.syncFeedback()
@@ -170,6 +176,150 @@ Page({
       clearTimeout(this.refreshBleStatusTimer)
       this.refreshBleStatusTimer = null
     }
+  },
+
+  applyWechatProfile(profilePatch = {}) {
+    const nextPatch = {}
+    if (typeof profilePatch.nickName === 'string') {
+      const nickname = `${profilePatch.nickName}`.trim().slice(0, 16)
+      if (nickname) {
+        nextPatch.nickname = nickname
+      }
+    }
+    if (typeof profilePatch.avatarUrl === 'string' && profilePatch.avatarUrl) {
+      nextPatch.avatarUrl = profilePatch.avatarUrl
+    }
+    if (!Object.keys(nextPatch).length) {
+      return false
+    }
+    getApp().updateUserProfile(Object.assign(nextPatch, {
+      wechatAuthStatus: 'granted',
+      wechatAuthPrompted: true
+    }))
+    this.refreshBleStatus({ lightweight: true })
+    return true
+  },
+
+  persistLocalImage(filePath = '') {
+    return new Promise((resolve) => {
+      if (!filePath || typeof wx.saveFile !== 'function' || !/^wxfile:\/\//.test(filePath)) {
+        resolve(filePath)
+        return
+      }
+      wx.saveFile({
+        tempFilePath: filePath,
+        success: (result) => resolve(result.savedFilePath || filePath),
+        fail: () => resolve(filePath)
+      })
+    })
+  },
+
+  async handleChooseWechatAvatar(event) {
+    const avatarUrl = event && event.detail && event.detail.avatarUrl
+    if (!avatarUrl) {
+      this.showPageFeedback({
+        tone: 'info',
+        title: '未更新头像',
+        detail: '请重新点击头像，使用微信原生头像选择器完成设置。'
+      })
+      return
+    }
+    const savedAvatarUrl = await this.persistLocalImage(avatarUrl)
+    const applied = this.applyWechatProfile({ avatarUrl: savedAvatarUrl })
+    if (!applied) {
+      return
+    }
+    this.showPageFeedback({
+      tone: 'success',
+      title: '头像已更新',
+      detail: '首页顶部已切换为新的微信头像。'
+    })
+  },
+
+  handleWechatNicknameBlur(event) {
+    const nickname = `${event && event.detail ? event.detail.value || '' : ''}`.trim()
+    if (!nickname) {
+      return
+    }
+    const applied = this.applyWechatProfile({ nickName: nickname })
+    if (!applied) {
+      return
+    }
+    this.showPageFeedback({
+      tone: 'success',
+      title: '昵称已更新',
+      detail: '首页顶部已同步为新的微信昵称。'
+    })
+  },
+
+  uploadVehicleImage() {
+    const hasCustomImage = !!this.data.vehicle.coverImage
+    const selectImage = () => {
+      wx.showModal({
+        title: '上传车辆图片',
+        content: '建议先用 AI 扣图把车辆背景去掉，再上传 PNG 或清晰图片，首页展示会更干净。',
+        confirmText: '继续上传',
+        success: (result) => {
+          if (!result.confirm) {
+            return
+          }
+          const onPickSuccess = (filePath) => {
+            if (!filePath) {
+              return
+            }
+            getApp().updateUserProfile({ vehicleImage: filePath })
+            this.refreshBleStatus({ lightweight: true })
+            this.showPageFeedback({
+              tone: 'success',
+              title: '车辆图片已更新',
+              detail: '首页顶部已切换到你的自定义车辆图片。'
+            })
+          }
+
+          if (typeof wx.chooseMedia === 'function') {
+            wx.chooseMedia({
+              count: 1,
+              mediaType: ['image'],
+              success: (resultInfo) => {
+                const file = resultInfo.tempFiles && resultInfo.tempFiles[0]
+                onPickSuccess(file && file.tempFilePath)
+              }
+            })
+            return
+          }
+
+          wx.chooseImage({
+            count: 1,
+            success: (resultInfo) => {
+              const filePath = resultInfo.tempFilePaths && resultInfo.tempFilePaths[0]
+              onPickSuccess(filePath)
+            }
+          })
+        }
+      })
+    }
+
+    if (!hasCustomImage) {
+      selectImage()
+      return
+    }
+
+    wx.showActionSheet({
+      itemList: ['选择新图片', '恢复默认车图'],
+      success: (result) => {
+        if (result.tapIndex === 0) {
+          selectImage()
+          return
+        }
+        getApp().updateUserProfile({ vehicleImage: '' })
+        this.refreshBleStatus({ lightweight: true })
+        this.showPageFeedback({
+          tone: 'success',
+          title: '已恢复默认车图',
+          detail: '首页主视觉已切回默认车辆图。'
+        })
+      }
+    })
   },
 
   scheduleBleStatusRefresh(options = {}) {
@@ -348,6 +498,26 @@ Page({
     this.syncFeedback()
   },
 
+  syncTheme() {
+    const themeMode = getApp().getUiState().themeMode || 'light'
+    this.setData({
+      themeMode,
+      themeClass: `theme-${themeMode}`
+    })
+  },
+
+  toggleThemeMode() {
+    const nextMode = this.data.themeMode === 'dark' ? 'light' : 'dark'
+    const nextUiState = getApp().setThemeMode(nextMode)
+    this.setData({
+      themeMode: nextUiState.themeMode,
+      themeClass: `theme-${nextUiState.themeMode}`
+    })
+    if (typeof this.getTabBar === 'function' && this.getTabBar()) {
+      this.getTabBar().setData({ themeMode: nextUiState.themeMode })
+    }
+  },
+
   async initializeBle() {
     try {
       await ble.initBle()
@@ -465,6 +635,8 @@ Page({
       : (keyCenter.keyList.length ? '钥匙待连接激活' : '暂未配置钥匙')
 
     const dataPatch = {
+      themeMode: app.getUiState().themeMode || 'light',
+      themeClass: `theme-${app.getUiState().themeMode || 'light'}`,
       scanning: bleStatus.scanning,
       selectedDeviceId,
       lastDevice,
@@ -503,7 +675,11 @@ Page({
       'vehicle.device': bleStatus.deviceName || '未选择设备',
       'vehicle.lastSync': bleStatus.lastSync || '--:--',
       'vehicle.name': profile.vehicleName || this.data.vehicle.name,
-      'vehicle.alias': profile.vehicleAlias || this.data.vehicle.alias
+      'vehicle.alias': `${profile.nickname || '用户'}的座驾`,
+      'vehicle.ownerName': profile.nickname || '用户',
+      'vehicle.avatarUrl': profile.avatarUrl || '',
+      'vehicle.avatarText': profile.avatarText || `${profile.nickname || '用户'}`.slice(0, 1),
+      'vehicle.coverImage': profile.vehicleImage || ''
     }
 
     if (!lightweight) {
