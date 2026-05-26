@@ -20,20 +20,25 @@
           </button>
           <view class="home-reference__title-copy">
             <view class="home-reference__brand-editor">
-              <input
-                class="home-reference__nickname-input"
-                type="nickname"
-                maxlength="16"
-                value="{{vehicle.ownerName === '用户' ? '' : vehicle.ownerName}}"
-                placeholder="微信昵称"
-                placeholder-class="home-reference__nickname-placeholder"
-                confirm-type="done"
-                bindblur="handleWechatNicknameBlur"
-                bindconfirm="handleWechatNicknameBlur"
-              />
+              <view class="home-reference__nickname-wrapper">
+                <input
+                  class="home-reference__nickname-input"
+                  type="nickname"
+                  maxlength="16"
+                  value="{{vehicle.ownerName === '车主' ? '' : vehicle.ownerName}}"
+                  placeholder="微信昵称"
+                  placeholder-class="home-reference__nickname-placeholder"
+                  confirm-type="done"
+                  bindinput="handleWechatNicknameInput"
+                  bindblur="handleWechatNicknameBlur"
+                  bindconfirm="handleWechatNicknameBlur"
+                  bindchange="handleWechatNicknameBlur"
+                />
+                <text class="home-reference__nickname-measure">{{vehicle.ownerName === '车主' ? '微信昵称' : vehicle.ownerName}}</text>
+              </view>
               <text class="home-reference__brand-suffix">的座驾</text>
             </view>
-            <text wx:if="{{!vehicle.avatarUrl || vehicle.ownerName === '用户'}}" class="home-reference__brand-tip">点头像和昵称，使用微信原生填写</text>
+            <text wx:if="{{!vehicle.avatarUrl || vehicle.ownerName === '车主'}}" class="home-reference__brand-tip">点头像和昵称，使用微信原生填写</text>
           </view>
           <view class="home-reference__theme-switch" bindtap="toggleThemeMode">
             <text class="home-reference__theme-icon">{{themeMode === 'dark' ? '日' : '夜'}}</text>

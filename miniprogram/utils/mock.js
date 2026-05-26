@@ -7,12 +7,12 @@ const homeQuickActions = [
 ]
 
 const defaultProfile = {
-  nickname: '用户',
+  nickname: '车主',
   signature: '蓝牙连接后即可控制模块',
   vehicleName: '',
   vehicleAlias: '',
   vehicleImage: '',
-  avatarText: '用',
+  avatarText: '车',
   avatarUrl: '',
   wechatAuthStatus: 'unknown',
   wechatAuthPrompted: false

@@ -24,7 +24,7 @@ function normalizeUserProfile(profile = {}) {
     nextProfile.vehicleAlias = ''
   }
   if (nextProfile.nickname === '猫哥车主') {
-    nextProfile.nickname = '用户'
+    nextProfile.nickname = '车主'
   }
   if (nextProfile.signature === 'BLE 优先，稳稳控车') {
     nextProfile.signature = '蓝牙连接后即可控制模块'
@@ -32,14 +32,14 @@ function normalizeUserProfile(profile = {}) {
   if (nextProfile.vehicleImage === '车型图片待上传' || nextProfile.vehicleImage === '默认封面') {
     nextProfile.vehicleImage = ''
   }
-  if (nextProfile.avatarText === '猫') {
-    nextProfile.avatarText = '用'
+  if (nextProfile.avatarText === '猫' || nextProfile.avatarText === '用') {
+    nextProfile.avatarText = '车'
   }
-  if (!nextProfile.nickname) {
-    nextProfile.nickname = '用户'
+  if (!nextProfile.nickname || nextProfile.nickname === '用户') {
+    nextProfile.nickname = '车主'
   }
   nextProfile.avatarUrl = nextProfile.avatarUrl || ''
-  nextProfile.avatarText = `${nextProfile.nickname}`.trim().slice(0, 1) || nextProfile.avatarText || '用'
+  nextProfile.avatarText = `${nextProfile.nickname}`.trim().slice(0, 1) || nextProfile.avatarText || '车'
   nextProfile.wechatAuthStatus = ['unknown', 'granted', 'denied'].includes(nextProfile.wechatAuthStatus)
     ? nextProfile.wechatAuthStatus
     : 'unknown'

@@ -61,8 +61,8 @@ Page({
       name: '',
       alias: '猫哥车盒专属座驾',
       avatarUrl: '',
-      avatarText: '用',
-      ownerName: '用户',
+      avatarText: '车',
+      ownerName: '车主',
       coverImage: '',
       authorization: '待连接',
       connection: '蓝牙未连接',
@@ -236,8 +236,16 @@ Page({
     })
   },
 
-  handleWechatNicknameBlur(event) {
+  handleWechatNicknameInput(event) {
     const nickname = `${event && event.detail ? event.detail.value || '' : ''}`.trim()
+    this._pendingNickname = nickname
+  },
+
+  handleWechatNicknameBlur(event) {
+    let nickname = `${event && event.detail ? event.detail.value || '' : ''}`.trim()
+    if (!nickname && this._pendingNickname) {
+      nickname = this._pendingNickname
+    }
     if (!nickname) {
       return
     }
@@ -245,6 +253,7 @@ Page({
     if (!applied) {
       return
     }
+    this._pendingNickname = ''
     this.showPageFeedback({
       tone: 'success',
       title: '昵称已更新',
@@ -675,10 +684,10 @@ Page({
       'vehicle.device': bleStatus.deviceName || '未选择设备',
       'vehicle.lastSync': bleStatus.lastSync || '--:--',
       'vehicle.name': profile.vehicleName || this.data.vehicle.name,
-      'vehicle.alias': `${profile.nickname || '用户'}的座驾`,
-      'vehicle.ownerName': profile.nickname || '用户',
+      'vehicle.alias': `${profile.nickname || '车主'}的座驾`,
+      'vehicle.ownerName': profile.nickname || '车主',
       'vehicle.avatarUrl': profile.avatarUrl || '',
-      'vehicle.avatarText': profile.avatarText || `${profile.nickname || '用户'}`.slice(0, 1),
+      'vehicle.avatarText': profile.avatarText || `${profile.nickname || '车主'}`.slice(0, 1),
       'vehicle.coverImage': profile.vehicleImage || ''
     }
 

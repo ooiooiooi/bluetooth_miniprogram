@@ -15,12 +15,10 @@
 }
 
 .home-reference__title-row {
-  display: grid;
-  grid-template-columns: 92rpx minmax(0, 1fr) 64rpx;
+  display: flex;
   align-items: center;
-  column-gap: 18rpx;
+  justify-content: space-between;
   width: 100%;
-  min-width: 0;
   margin-top: 12rpx;
   padding: 0;
 }
@@ -32,22 +30,23 @@
   flex: 1;
   min-width: 0;
   min-height: 92rpx;
+  margin-left: 20rpx;
 }
 
 .home-reference__avatar-button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 92rpx;
-  height: 92rpx;
-  padding: 0;
-  margin: 0;
-  border-radius: 50%;
-  background: transparent;
-  flex-shrink: 0;
-  justify-self: start;
-  border: none;
-  line-height: 1;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 92rpx !important;
+  height: 92rpx !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  flex-shrink: 0 !important;
+  border: none !important;
+  line-height: 1 !important;
+  box-sizing: border-box !important;
 }
 
 .home-reference__avatar-button::after {
@@ -99,28 +98,55 @@
 .home-reference__brand-editor {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   width: 100%;
   min-width: 0;
 }
 
+.home-reference__nickname-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 140rpx;
+}
+
 .home-reference__nickname-input {
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 100%;
   height: 52rpx;
+  min-height: 52rpx;
   padding: 0;
   margin: 0;
   border: none;
   background: transparent;
+  color: transparent; /* 文字用底下的 measure 撑开和显示，input 只负责点击和原生层 */
+  caret-color: #4f6fff;
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 52rpx;
+  text-align: left;
+  z-index: 2;
+}
+
+.home-reference__nickname-measure {
+  display: inline-flex;
+  align-items: center;
+  min-height: 52rpx;
   color: #2b3445;
   font-size: 36rpx;
   font-weight: 700;
-  line-height: 1.28;
+  line-height: 52rpx;
+  white-space: pre;
 }
 
 .home-reference__nickname-placeholder {
   color: #9ba9bf;
   font-size: 32rpx;
   font-weight: 600;
+  line-height: 52rpx;
 }
 
 .home-reference__brand-suffix {
@@ -129,7 +155,7 @@
   color: #2b3445;
   font-size: 36rpx;
   font-weight: 700;
-  line-height: 1.28;
+  line-height: 52rpx;
 }
 
 .home-reference__brand-tip {
@@ -146,6 +172,8 @@
   justify-content: center;
   width: 64rpx;
   height: 64rpx;
+  margin-left: 18rpx;
+  flex-shrink: 0;
   border-radius: 50%;
   background: linear-gradient(135deg, #f3f7ff, #eef3fb);
   border: 1rpx solid rgba(221, 229, 242, 0.96);
@@ -512,7 +540,7 @@
 }
 
 .theme-dark .home-reference__brand,
-.theme-dark .home-reference__nickname-input,
+.theme-dark .home-reference__nickname-measure,
 .theme-dark .home-reference__brand-suffix,
 .theme-dark .home-card__title,
 .theme-dark .home-card__minor,
