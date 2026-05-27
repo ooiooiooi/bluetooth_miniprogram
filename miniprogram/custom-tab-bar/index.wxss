@@ -4,16 +4,18 @@
   right: 0;
   bottom: 0;
   z-index: 999;
-  background: #FFFFFF;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(24px);
   border-top: 1rpx solid rgba(0, 0, 0, 0.05);
+  box-sizing: border-box;
 }
 
-.custom-tab-bar__safe {
+.custom-tab-bar__inner {
   display: flex;
   align-items: center;
-  justify-content: space-around;
-  min-height: 108rpx;
-  padding-bottom: calc(env(safe-area-inset-bottom) + 8rpx);
+  justify-content: space-between;
+  height: 112rpx;
+  padding: 0 16rpx;
 }
 
 .custom-tab-bar__item {
@@ -24,37 +26,59 @@
   align-items: center;
   justify-content: center;
   background: transparent;
-  box-shadow: none;
 }
 
-.custom-tab-bar__item--active {
-  background: transparent;
-  box-shadow: none;
+.custom-tab-bar__pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 68rpx;
+  padding: 0 24rpx;
+  border-radius: 999rpx;
+  transition: background-color 0.25s ease, transform 0.2s ease;
+}
+
+.custom-tab-bar__item:active .custom-tab-bar__pill {
+  transform: scale(0.96);
+}
+
+.custom-tab-bar__item--active .custom-tab-bar__pill {
+  background: #eef3ff;
 }
 
 .custom-tab-bar__label {
   width: 100%;
   color: #8E8E93;
-  font-size: 28rpx;
+  font-size: 26rpx;
   font-weight: 500;
   line-height: 1;
   text-align: center;
+  transition: color 0.25s ease, font-weight 0.2s ease;
 }
 
-.custom-tab-bar__label--active {
-  color: #007AFF;
+.custom-tab-bar__item--active .custom-tab-bar__label {
+  color: #4f6fff;
   font-weight: 600;
 }
 
+.custom-tab-bar__safe {
+  height: env(safe-area-inset-bottom);
+  width: 100%;
+}
+
 .custom-tab-bar--dark {
-  background: #101521;
+  background: rgba(16, 21, 33, 0.92);
   border-top-color: rgba(255, 255, 255, 0.06);
+}
+
+.custom-tab-bar--dark .custom-tab-bar__item--active .custom-tab-bar__pill {
+  background: rgba(79, 111, 255, 0.16);
 }
 
 .custom-tab-bar--dark .custom-tab-bar__label {
   color: #7f8aa6;
 }
 
-.custom-tab-bar--dark .custom-tab-bar__label--active {
+.custom-tab-bar--dark .custom-tab-bar__item--active .custom-tab-bar__label {
   color: #79a3ff;
 }

@@ -1,16 +1,17 @@
-<cover-view class="custom-tab-bar custom-tab-bar--{{themeMode}}">
-  <cover-view class="custom-tab-bar__safe">
+<view class="custom-tab-bar custom-tab-bar--{{themeMode}}">
+  <view class="custom-tab-bar__inner">
     <block wx:for="{{list}}" wx:key="pagePath">
-      <cover-view
+      <view
         class="custom-tab-bar__item {{selected === index ? 'custom-tab-bar__item--active' : ''}}"
         data-path="{{item.pagePath}}"
         data-index="{{index}}"
         bindtap="switchTab"
       >
-        <cover-view class="custom-tab-bar__label {{selected === index ? 'custom-tab-bar__label--active' : ''}}">
-          {{item.text}}
-        </cover-view>
-      </cover-view>
+        <view class="custom-tab-bar__pill">
+          <text class="custom-tab-bar__label">{{item.text}}</text>
+        </view>
+      </view>
     </block>
-  </cover-view>
-</cover-view>
+  </view>
+  <view class="custom-tab-bar__safe"></view>
+</view>
