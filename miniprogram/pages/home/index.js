@@ -215,7 +215,31 @@ Page({
   },
 
   async handleChooseWechatAvatar(event) {
-    const avatarUrl = event && event.detail && event.detail.avatarUrl
+    let avatarUrl = event && event.detail && event.detail.avatarUrl
+    let wechatNickname = ''
+    
+    // 如果获取到了头像，尝试调用 getUserProfile 顺便抓取昵称
+    if (avatarUrl) {
+      try {
+        if (typeof wx.getUserProfile === 'function') {
+          const profileRes = await new Promise((resolve, reject) => {
+            wx.getUserProfile({
+              desc: '用于完善用户资料',
+              success: resolve,
+              fail: reject
+            })
+          })
+          if (profileRes && profileRes.userInfo) {
+            // 如果获取成功，优先使用 getUserProfile 里的高清头像和真实昵称
+            avatarUrl = profileRes.userInfo.avatarUrl || avatarUrl
+            wechatNickname = profileRes.userInfo.nickName || ''
+          }
+        }
+      } catch (err) {
+        console.warn('获取微信用户信息失败或被拒绝', err)
+      }
+    }
+
     if (!avatarUrl) {
       this.showPageFeedback({
         tone: 'info',
@@ -224,15 +248,24 @@ Page({
       })
       return
     }
+
     const savedAvatarUrl = await this.persistLocalImage(avatarUrl)
-    const applied = this.applyWechatProfile({ avatarUrl: savedAvatarUrl })
+    
+    // 如果拿到昵称，连同头像一起更新
+    const patch = { avatarUrl: savedAvatarUrl }
+    if (wechatNickname) {
+      patch.nickName = wechatNickname
+    }
+    
+    const applied = this.applyWechatProfile(patch)
     if (!applied) {
       return
     }
+    
     this.showPageFeedback({
       tone: 'success',
-      title: '头像已更新',
-      detail: '首页顶部已切换为新的微信头像。'
+      title: wechatNickname ? '资料已更新' : '头像已更新',
+      detail: wechatNickname ? '已同步微信头像和昵称。' : '首页顶部已切换为新的微信头像。'
     })
   },
 

@@ -182,7 +182,8 @@ function buildDefaultAppState() {
       ambientEnabled: true,
       smartLinkage: mergeSmartLinkageConfig(),
       ambientMode: '呼吸渐变',
-      ambientBrightness: 80
+      ambientBrightness: 80,
+      savedColors: []
     },
     uiCenter: {
       themePreference: 'auto',
@@ -239,7 +240,10 @@ function mergeAppState(savedState = {}) {
       ambientMode: (savedState.sceneCenter && savedState.sceneCenter.ambientMode) || defaults.sceneCenter.ambientMode,
       ambientBrightness: typeof (savedState.sceneCenter && savedState.sceneCenter.ambientBrightness) === 'number'
         ? savedState.sceneCenter.ambientBrightness
-        : defaults.sceneCenter.ambientBrightness
+        : defaults.sceneCenter.ambientBrightness,
+      savedColors: Array.isArray(savedState.sceneCenter && savedState.sceneCenter.savedColors)
+        ? savedState.sceneCenter.savedColors
+        : defaults.sceneCenter.savedColors
     },
     uiCenter: {
       themePreference: normalizeThemePreference(
@@ -296,7 +300,8 @@ App({
       ambientEnabled: true,
       smartLinkage: mergeSmartLinkageConfig(),
       ambientMode: '呼吸渐变',
-      ambientBrightness: 80
+      ambientBrightness: 80,
+      savedColors: []
     },
     uiCenter: {
       themePreference: 'auto',

@@ -329,8 +329,8 @@
 }
 
 .template-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 116rpx;
+  display: flex;
+  align-items: center;
   gap: 16rpx;
   padding: 20rpx;
   border-radius: 26rpx;
@@ -339,6 +339,56 @@
   box-shadow:
     0 12rpx 22rpx rgba(88, 110, 154, 0.03),
     inset 0 1rpx 0 rgba(255, 255, 255, 0.82);
+}
+
+.template-card__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.template-card__switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 88rpx;
+  height: 88rpx;
+  flex-shrink: 0;
+}
+
+.ui-switch {
+  position: relative;
+  width: 80rpx;
+  height: 48rpx;
+  border-radius: 999rpx;
+  background: #e2e8f0;
+  transition: background 0.3s ease;
+  box-sizing: border-box;
+}
+
+.ui-switch::after {
+  content: '';
+  position: absolute;
+  top: 4rpx;
+  left: 4rpx;
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 4rpx 10rpx rgba(0, 0, 0, 0.15);
+  transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ui-switch--on {
+  background: #4f6fff;
+}
+
+.ui-switch--on::after {
+  transform: translateX(32rpx);
+}
+
+.template-card__button {
+  flex-shrink: 0;
+  width: 116rpx;
 }
 
 .template-card--active {
@@ -657,8 +707,25 @@
 .theme-dark .template-sound-summary__value,
 .theme-dark .sound-card-item__title,
 .theme-dark .drive-item__title,
-.theme-dark .template-rule-switch__label {
+.theme-dark .rule-card__title {
   color: #eef3ff;
+}
+
+.theme-dark .ui-switch {
+  background: rgba(88, 109, 150, 0.28);
+}
+
+.theme-dark .ui-switch::after {
+  background: #95a3c1;
+  box-shadow: none;
+}
+
+.theme-dark .ui-switch--on {
+  background: #4f6fff;
+}
+
+.theme-dark .ui-switch--on::after {
+  background: #ffffff;
 }
 
 .theme-dark .voice-action__desc,
@@ -668,13 +735,11 @@
 .theme-dark .template-sound-summary__label,
 .theme-dark .sound-card-item__desc,
 .theme-dark .sound-card-item__meta,
-.theme-dark .drive-item__meta,
-.theme-dark .template-rule-switch__value {
+.theme-dark .drive-item__meta {
   color: #95a3c1;
 }
 
 .theme-dark .list-card__ribbon,
-.theme-dark .template-rule-switch,
 .theme-dark .template-card__category,
 .theme-dark .voice-item__tag {
   background: rgba(88, 109, 150, 0.16);
@@ -683,7 +748,6 @@
 
 .theme-dark .sound-card-item--active,
 .theme-dark .template-card--active,
-.theme-dark .voice-action--active,
-.theme-dark .template-rule-switch--active {
+.theme-dark .voice-action--active {
   border-color: rgba(121, 163, 255, 0.3);
 }

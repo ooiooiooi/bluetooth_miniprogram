@@ -99,18 +99,6 @@
     </view>
 
     <view class="template-rule-panel">
-      <view class="template-rule-panel__head">
-        <text class="template-rule-panel__title">规则开关</text>
-        <text class="template-rule-panel__meta">当前模板内配置</text>
-      </view>
-      <view class="template-rule-switches">
-        <block wx:for="{{voiceRuleItems}}" wx:key="key">
-          <view class="template-rule-switch {{voiceRules[item.key] ? 'template-rule-switch--active' : ''}}" data-rule="{{item.key}}" bindtap="toggleVoiceRule">
-            <text class="template-rule-switch__label">{{item.label}}</text>
-            <text class="template-rule-switch__value">{{voiceRules[item.key] ? '开启' : '关闭'}}</text>
-          </view>
-        </block>
-      </view>
       <view class="template-sound-summary">
         <view>
           <text class="template-sound-summary__label">当前绑定音效</text>
@@ -130,11 +118,16 @@
             </view>
             <text class="template-card__content">{{item.content}}</text>
           </view>
+
+          <view class="template-card__switch" data-id="{{item.id}}" catchtap="toggleTemplateSwitch">
+            <view class="ui-switch {{item.enabled ? 'ui-switch--on' : ''}}"></view>
+          </view>
+
           <button
             wx:if="{{item.category === '自定义'}}"
             class="ghost-button template-card__button"
             data-id="{{item.id}}"
-            bindtap="removeVoiceTemplate"
+            catchtap="removeVoiceTemplate"
           >
             删除
           </button>

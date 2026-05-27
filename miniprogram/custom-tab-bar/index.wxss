@@ -35,7 +35,7 @@
 .custom-tab-bar__label {
   width: 100%;
   color: #8E8E93;
-  font-size: 26rpx;
+  font-size: 28rpx;
   font-weight: 500;
   line-height: 1;
   text-align: center;

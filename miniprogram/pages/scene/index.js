@@ -53,12 +53,36 @@ function clampColorValue(value) {
   return Math.min(255, Math.max(0, Number(value) || 0))
 }
 
+function clampHueValue(value) {
+  return Math.min(360, Math.max(0, Number(value) || 0))
+}
+
+function clampPercentValue(value) {
+  return Math.min(100, Math.max(0, Number(value) || 0))
+}
+
 function toHexPart(value) {
   return clampColorValue(value).toString(16).padStart(2, '0').toUpperCase()
 }
 
 function rgbToHex(red, green, blue) {
   return `#${toHexPart(red)}${toHexPart(green)}${toHexPart(blue)}`
+}
+
+function normalizeHexInput(value = '') {
+  let normalized = `${value}`.replace(/[^#0-9a-fA-F]/g, '').toUpperCase()
+  if (normalized && normalized.charAt(0) !== '#') {
+    normalized = `#${normalized}`
+  }
+  return normalized.slice(0, 7)
+}
+
+function toAlphaNumber(alpha = 100) {
+  return Math.min(1, Math.max(0, (Number(alpha) || 0) / 100))
+}
+
+function toRgba(red, green, blue, alpha = 100) {
+  return `rgba(${clampColorValue(red)}, ${clampColorValue(green)}, ${clampColorValue(blue)}, ${toAlphaNumber(alpha)})`
 }
 
 function hexToRgb(hex = '#74B8FF') {
@@ -73,19 +97,88 @@ function hexToRgb(hex = '#74B8FF') {
   }
 }
 
+function rgbToHsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h, s, v = max;
+  const d = max - min;
+  s = max === 0 ? 0 : d / max;
+  if (max === min) {
+    h = 0; // achromatic
+  } else {
+    switch (max) {
+      case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+      case g: h = (b - r) / d + 2; break;
+      case b: h = (r - g) / d + 4; break;
+    }
+    h /= 6;
+  }
+  return { h: Math.round(h * 360), s: Math.round(s * 100), v: Math.round(v * 100) };
+}
+
+function hsvToRgb(h, s, v) {
+  h /= 360; s /= 100; v /= 100;
+  let r, g, b;
+  const i = Math.floor(h * 6);
+  const f = h * 6 - i;
+  const p = v * (1 - s);
+  const q = v * (1 - f * s);
+  const t = v * (1 - (1 - f) * s);
+  switch (i % 6) {
+    case 0: r = v, g = t, b = p; break;
+    case 1: r = q, g = v, b = p; break;
+    case 2: r = p, g = v, b = t; break;
+    case 3: r = p, g = q, b = v; break;
+    case 4: r = t, g = p, b = v; break;
+    case 5: r = v, g = p, b = q; break;
+  }
+  return { r: Math.round(r * 255), g: Math.round(g * 255), b: Math.round(b * 255) };
+}
+
 function buildCustomColor(input = {}) {
-  const base = input.hex ? hexToRgb(input.hex) : input
-  const red = clampColorValue(base.red)
-  const green = clampColorValue(base.green)
-  const blue = clampColorValue(base.blue)
-  const hex = rgbToHex(red, green, blue)
+  let red, green, blue, alpha = 100;
+  if (input.hex) {
+    const res = hexToRgb(input.hex);
+    red = res.red; green = res.green; blue = res.blue;
+    alpha = input.alpha !== undefined ? input.alpha : 100;
+  } else if (input.h !== undefined) {
+    const res = hsvToRgb(
+      clampHueValue(input.h),
+      clampPercentValue(input.s !== undefined ? input.s : 100),
+      clampPercentValue(input.v !== undefined ? input.v : 100)
+    );
+    red = res.r; green = res.g; blue = res.b;
+    alpha = input.alpha !== undefined ? input.alpha : 100;
+  } else {
+    red = input.red || 0; green = input.green || 0; blue = input.blue || 0;
+    alpha = input.alpha !== undefined ? input.alpha : 100;
+  }
+
+  red = clampColorValue(red);
+  green = clampColorValue(green);
+  blue = clampColorValue(blue);
+  alpha = clampPercentValue(alpha);
+
+  const hsv = rgbToHsv(red, green, blue);
+  const hexNoAlpha = rgbToHex(red, green, blue);
+  const hex = hexNoAlpha;
+
   return {
     red,
     green,
     blue,
-    hex
-  }
+    alpha,
+    hex,
+    hexNoAlpha,
+    h: hsv.h,
+    s: hsv.s,
+    v: hsv.v,
+    rgba: toRgba(red, green, blue, alpha),
+    key: `${hexNoAlpha}-${alpha}`
+  };
 }
+
+const DEFAULT_CUSTOM_COLOR = buildCustomColor({ hex: '#74B8FF' })
 
 function getColorActionText(colorName, previousText = '当前颜色') {
   if (previousText && previousText !== '当前颜色') {
@@ -288,17 +381,29 @@ Page({
     pendingSync: false,
     autoSyncTriggered: false,
     selectedColorOption: AMBIENT_COLOR_OPTIONS[0],
-    customColor: {
-      red: 116,
-      green: 184,
-      blue: 255,
-      hex: '#74B8FF'
-    },
-    customColorStyle: 'background: #74B8FF; box-shadow: 0 0 0 10rpx rgba(116, 184, 255, 0.18);',
+    customColor: DEFAULT_CUSTOM_COLOR,
+    customColorStyle: '',
+    savedColors: [],
+    isColorPickerOpen: false,
+    tempColor: DEFAULT_CUSTOM_COLOR,
+    tempColorStyle: '',
+    tempHexInput: DEFAULT_CUSTOM_COLOR.hex,
+    backupColor: null,
+    colorBoardRect: null,
+    hueTrackRect: null,
+    alphaTrackRect: null,
+    colorBoardStyle: '',
+    colorBoardCursorStyle: '',
+    hueThumbStyle: '',
+    alphaThumbStyle: '',
     smartLinkage: normalizeSmartLinkage(),
     linkageSummary: buildLinkageSummary(),
     linkageOverview: buildLinkageOverview(),
     linkageCards: buildLinkageCards(),
+    expandedLinkagePalette: '',
+    pickerMode: 'ambient', // 'ambient' or 'linkage'
+    pickerLinkageRule: '',
+    pickerLinkageField: '',
     ambient: {
       mode: '呼吸渐变',
       color: '冰蓝',
@@ -310,6 +415,21 @@ Page({
   onLoad() {
     this.syncTheme()
     this.refreshScenePresets()
+    const app = getApp()
+    const sceneCenter = app.getSceneCenterState()
+    const currentCustomColor = buildCustomColor(sceneCenter.customAmbientColor || this.data.customColor)
+    const savedColors = (app.getSceneCenterState().savedColors || []).map((item) => buildCustomColor(item))
+    this.setData({
+      customColor: currentCustomColor,
+      savedColors,
+      customColorStyle: this.buildCustomColorStyle(currentCustomColor),
+      tempColor: currentCustomColor,
+      tempColorStyle: this.buildTempColorStyle(currentCustomColor),
+      tempHexInput: currentCustomColor.hex,
+      colorBoardStyle: this.buildColorBoardStyle(currentCustomColor),
+      hueThumbStyle: this.buildHueThumbStyle(currentCustomColor),
+      alphaThumbStyle: this.buildAlphaThumbStyle(currentCustomColor)
+    })
   },
 
   syncTheme() {
@@ -361,10 +481,12 @@ Page({
   },
 
   refreshScenePresets() {
-    this.setData(this.buildScenePatch({
+    const patch = this.buildScenePatch({
       sceneCenter: getApp().getSceneCenterState(),
       vehicleState: ble.getVehicleState()
-    }))
+    })
+    patch.savedColors = (getApp().getSceneCenterState().savedColors || []).map((item) => buildCustomColor(item))
+    this.setData(patch)
   },
 
   findColorOption(colorName) {
@@ -377,7 +499,7 @@ Page({
         name: '自定义色',
         hex: custom.hex,
         glow: this.getCustomColorGlow(custom),
-        desc: '三原色组合'
+        desc: '自由调色'
       }
     }
 
@@ -403,7 +525,109 @@ Page({
 
   buildCustomColorStyle(customColor = this.data.customColor) {
     const color = buildCustomColor(customColor)
-    return `background: ${color.hex}; box-shadow: 0 0 0 10rpx rgba(${color.red}, ${color.green}, ${color.blue}, 0.18);`
+    return `background: ${color.rgba}; box-shadow: 0 0 0 10rpx rgba(${color.red}, ${color.green}, ${color.blue}, 0.18);`
+  },
+
+  buildTempColorStyle(customColor = this.data.tempColor) {
+    const color = buildCustomColor(customColor)
+    return `background: ${color.rgba}; box-shadow: 0 10rpx 24rpx rgba(${color.red}, ${color.green}, ${color.blue}, 0.24);`
+  },
+
+  buildColorBoardStyle(customColor = this.data.tempColor) {
+    const color = buildCustomColor(customColor)
+    return `color: hsl(${color.h}, 100%, 50%); opacity: ${Math.max(0, Math.min(1, color.alpha / 100))};`
+  },
+
+  buildColorBoardCursorStyle(customColor = this.data.tempColor, rect = this.data.colorBoardRect) {
+    const color = buildCustomColor(customColor)
+    if (!rect || !rect.width || !rect.height) {
+      return `left: 12px; top: 12px; background: ${color.hex};`
+    }
+
+    const inset = 14
+    const usableWidth = Math.max(0, rect.width - inset * 2)
+    const usableHeight = Math.max(0, rect.height - inset * 2)
+    const left = inset + (color.s / 100) * usableWidth
+    const top = inset + ((100 - color.v) / 100) * usableHeight
+    return [
+      `left: ${left}px`,
+      `top: ${top}px`,
+      `background: ${color.hex}`,
+      `box-shadow: 0 6rpx 20rpx rgba(${color.red}, ${color.green}, ${color.blue}, 0.28)`
+    ].join('; ')
+  },
+
+  buildHueThumbStyle(customColor = this.data.tempColor, rect = this.data.hueTrackRect) {
+    const color = buildCustomColor(customColor)
+    if (!rect || !rect.width) {
+      return `left: 0px; background: hsl(${color.h}, 100%, 50%);`
+    }
+    return [
+      `left: ${(color.h / 360) * rect.width}px`,
+      `background: hsl(${color.h}, 100%, 50%)`,
+      `box-shadow: 0 8rpx 18rpx rgba(${color.red}, ${color.green}, ${color.blue}, 0.24)`
+    ].join('; ')
+  },
+
+  buildAlphaThumbStyle(customColor = this.data.tempColor, rect = this.data.alphaTrackRect) {
+    const color = buildCustomColor(customColor)
+    if (!rect || !rect.width) {
+      return `left: 0px; background: ${color.rgba};`
+    }
+    return [
+      `left: ${(color.alpha / 100) * rect.width}px`,
+      `background: ${color.rgba}`,
+      `box-shadow: 0 8rpx 18rpx rgba(${color.red}, ${color.green}, ${color.blue}, 0.24)`
+    ].join('; ')
+  },
+
+  measureColorControls(callback) {
+    const query = wx.createSelectorQuery().in(this)
+    let boardRect = null
+    let hueRect = null
+    let alphaRect = null
+    query.select('#scene-color-board').boundingClientRect((rect) => {
+      boardRect = rect ? {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height
+      } : null
+    })
+    query.select('#scene-hue-track').boundingClientRect((rect) => {
+      hueRect = rect ? {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height
+      } : null
+    })
+    query.select('#scene-alpha-track').boundingClientRect((rect) => {
+      alphaRect = rect ? {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height
+      } : null
+    })
+    query.exec(() => {
+      this.setData({
+        colorBoardRect: boardRect,
+        hueTrackRect: hueRect,
+        alphaTrackRect: alphaRect,
+        colorBoardStyle: this.buildColorBoardStyle(this.data.tempColor),
+        colorBoardCursorStyle: this.buildColorBoardCursorStyle(this.data.tempColor, boardRect),
+        hueThumbStyle: this.buildHueThumbStyle(this.data.tempColor, hueRect),
+        alphaThumbStyle: this.buildAlphaThumbStyle(this.data.tempColor, alphaRect)
+      })
+      if (callback) {
+        callback({
+          colorBoardRect: boardRect,
+          hueTrackRect: hueRect,
+          alphaTrackRect: alphaRect
+        })
+      }
+    })
   },
 
   onShow() {
@@ -610,35 +834,7 @@ Page({
     return false
   },
 
-  handleCustomColorChanging(event) {
-    const channel = event.currentTarget.dataset.channel
-    const nextColor = buildCustomColor(Object.assign({}, this.data.customColor, {
-      [channel]: Number(event.detail.value)
-    }))
-
-    this.setData({
-      isAdjustingCustomColor: true,
-      customColor: nextColor,
-      customColorStyle: this.buildCustomColorStyle(nextColor)
-    })
-  },
-
-  handleCustomColorChange(event) {
-    const channel = event.currentTarget.dataset.channel
-    const nextColor = buildCustomColor(Object.assign({}, this.data.customColor, {
-      [channel]: Number(event.detail.value)
-    }))
-
-    getApp().updateSceneCenter({
-      customAmbientColor: nextColor
-    })
-
-    this.setData({
-      isAdjustingCustomColor: false,
-      customColor: nextColor,
-      customColorStyle: this.buildCustomColorStyle(nextColor)
-    })
-  },
+  noop() {},
 
   async selectMode(event) {
     if (!this.ensureActionAvailable()) {
@@ -719,6 +915,7 @@ Page({
     }
     const customColor = buildCustomColor(this.data.customColor)
     this.setData({
+      isAdjustingCustomColor: false,
       customColor,
       customColorStyle: this.buildCustomColorStyle(customColor),
       selectedColor: customColor.hex,
@@ -738,7 +935,7 @@ Page({
       this.showPageFeedback({
         tone: 'info',
         title: '自定义颜色已保存',
-        detail: `${customColor.hex} 已保存在本地，可继续通过基础三原色组合调整。`
+        detail: `${customColor.hex} 已保存在本地，可继续在调色板中微调。`
       })
       return
     }
@@ -756,11 +953,315 @@ Page({
       this.showPageFeedback({
         tone: 'success',
         title: '自定义颜色已写入',
-        detail: `${customColor.hex} 已写入当前氛围灯状态，属于基础三原色组合色彩。`
+        detail: `${customColor.hex} 已写入当前氛围灯状态。`
       })
       this.setData({ pendingSync: false })
     })
     this.refreshPageState()
+  },
+
+  toggleLinkageColorPalette(event) {
+    const { rule, field } = event.currentTarget.dataset
+    const targetKey = `${rule}-${field}`
+    this.setData({
+      expandedLinkagePalette: this.data.expandedLinkagePalette === targetKey ? '' : targetKey
+    })
+  },
+
+  openColorPicker(event) {
+    let mode = 'ambient'
+    let rule = ''
+    let field = ''
+    let initialColorHex = this.data.customColor.hex
+
+    if (event && event.currentTarget && event.currentTarget.dataset) {
+      const ds = event.currentTarget.dataset
+      if (ds.mode === 'linkage') {
+        mode = 'linkage'
+        rule = ds.rule
+        field = ds.field
+        initialColorHex = ds.color || '#74B8FF'
+      }
+    }
+
+    const current = buildCustomColor({ hex: initialColorHex })
+    this.setData({
+      isColorPickerOpen: true,
+      pickerMode: mode,
+      pickerLinkageRule: rule,
+      pickerLinkageField: field,
+      tempColor: current,
+      tempColorStyle: this.buildTempColorStyle(current),
+      tempHexInput: current.hex,
+      backupColor: current,
+      colorBoardStyle: this.buildColorBoardStyle(current),
+      colorBoardCursorStyle: this.buildColorBoardCursorStyle(current),
+      hueThumbStyle: this.buildHueThumbStyle(current),
+      alphaThumbStyle: this.buildAlphaThumbStyle(current)
+    })
+    wx.nextTick(() => {
+      this.measureColorControls()
+    })
+  },
+
+  closeColorPicker() {
+    this.setData({
+      isColorPickerOpen: false,
+      isAdjustingCustomColor: false
+    })
+    if (this.data.backupColor) {
+      this.setData({
+        customColor: this.data.backupColor,
+        customColorStyle: this.buildCustomColorStyle(this.data.backupColor),
+        tempColor: this.data.backupColor,
+        tempColorStyle: this.buildTempColorStyle(this.data.backupColor),
+        tempHexInput: this.data.backupColor.hex,
+        colorBoardStyle: this.buildColorBoardStyle(this.data.backupColor),
+        colorBoardCursorStyle: this.buildColorBoardCursorStyle(this.data.backupColor),
+        hueThumbStyle: this.buildHueThumbStyle(this.data.backupColor),
+        alphaThumbStyle: this.buildAlphaThumbStyle(this.data.backupColor),
+        backupColor: null
+      })
+      this.refreshPageState()
+    }
+  },
+
+  async confirmColorPicker() {
+    this.setData({
+      isColorPickerOpen: false,
+      isAdjustingCustomColor: false,
+      backupColor: null
+    })
+
+    if (this.data.pickerMode === 'linkage') {
+      const { pickerLinkageRule, pickerLinkageField, tempColor } = this.data
+      if (pickerLinkageRule && pickerLinkageField) {
+        const currentRule = Object.assign({}, this.data.smartLinkage[pickerLinkageRule])
+        const labelField = pickerLinkageField === 'color' ? 'label' : `${pickerLinkageField.slice(0, -5)}Label`
+        const nextSmartLinkage = Object.assign({}, this.data.smartLinkage, {
+          [pickerLinkageRule]: Object.assign({}, currentRule, {
+            [pickerLinkageField]: tempColor.hex,
+            [labelField]: `自定义 ${tempColor.hex}`
+          })
+        })
+        await this.persistSmartLinkage(nextSmartLinkage, {
+          title: `${LINKAGE_META[pickerLinkageRule].title}颜色已更新`,
+          detail: `自定义 ${tempColor.hex} 已设为当前联动颜色。`
+        })
+      }
+    } else {
+      await this.applyCustomColor()
+    }
+  },
+
+  updateColorFromBoardEvent(event) {
+    const rect = this.data.colorBoardRect
+    if (!rect || !rect.width || !rect.height) {
+      this.measureColorControls((controls) => {
+        if (controls && controls.colorBoardRect) {
+          this.updateColorFromBoardEvent(event)
+        }
+      })
+      return
+    }
+
+    const detail = event.detail || {}
+    const point = (event.touches && event.touches[0])
+      || (event.changedTouches && event.changedTouches[0])
+      || detail
+
+    let offsetX
+    let offsetY
+    if (
+      typeof detail.x === 'number' &&
+      typeof detail.y === 'number' &&
+      detail.x >= 0 &&
+      detail.y >= 0 &&
+      detail.x <= rect.width &&
+      detail.y <= rect.height
+    ) {
+      offsetX = detail.x
+      offsetY = detail.y
+    } else {
+      const rawX = point.clientX !== undefined
+        ? point.clientX
+        : (point.pageX !== undefined ? point.pageX : point.x)
+      const rawY = point.clientY !== undefined
+        ? point.clientY
+        : (point.pageY !== undefined ? point.pageY : point.y)
+      if (rawX === undefined || rawY === undefined) {
+        return
+      }
+      offsetX = rawX - rect.left
+      offsetY = rawY - rect.top
+    }
+
+    if (offsetX === undefined || offsetY === undefined) {
+      return
+    }
+
+    offsetX = Math.min(rect.width, Math.max(0, offsetX))
+    offsetY = Math.min(rect.height, Math.max(0, offsetY))
+    this.updateTempColorState({
+      s: Math.round((offsetX / rect.width) * 100),
+      v: Math.round(100 - (offsetY / rect.height) * 100)
+    })
+  },
+
+  handleColorBoardTap(event) {
+    this.measureColorControls((controls) => {
+      if (controls && controls.colorBoardRect) {
+        this.updateColorFromBoardEvent(event)
+      }
+    })
+  },
+
+  handleColorBoardTouchStart(event) {
+    this.measureColorControls((controls) => {
+      if (controls && controls.colorBoardRect) {
+        this.updateColorFromBoardEvent(event)
+      }
+    })
+  },
+
+  handleColorBoardTouch(event) {
+    this.updateColorFromBoardEvent(event)
+  },
+
+  updateTrackValueFromEvent(event, field) {
+    const rectField = field === 'h' ? 'hueTrackRect' : 'alphaTrackRect'
+    const rect = this.data[rectField]
+    if (!rect || !rect.width) {
+      this.measureColorControls((controls) => {
+        if (controls && controls[rectField]) {
+          this.updateTrackValueFromEvent(event, field)
+        }
+      })
+      return
+    }
+
+    const point = (event.touches && event.touches[0])
+      || (event.changedTouches && event.changedTouches[0])
+      || (event.detail || {})
+    const detail = event.detail || {}
+    let offsetX
+    if (
+      typeof detail.x === 'number' &&
+      detail.x >= 0 &&
+      detail.x <= rect.width
+    ) {
+      offsetX = detail.x
+    } else {
+      const rawX = point.clientX !== undefined
+        ? point.clientX
+        : (point.pageX !== undefined ? point.pageX : point.x)
+      if (rawX === undefined) {
+        return
+      }
+      offsetX = rawX - rect.left
+    }
+
+    offsetX = Math.min(rect.width, Math.max(0, offsetX))
+    const ratio = rect.width ? (offsetX / rect.width) : 0
+    if (field === 'h') {
+      this.updateTempColorState({ h: Math.round(ratio * 360) })
+    }
+  },
+
+  handleHueTrackTap(event) {
+    this.updateTrackValueFromEvent(event, 'h')
+  },
+
+  handleHueTrackTouchStart(event) {
+    this.updateTrackValueFromEvent(event, 'h')
+  },
+
+  handleHueTrackTouch(event) {
+    this.updateTrackValueFromEvent(event, 'h')
+  },
+
+  handleHexInput(event) {
+    const value = normalizeHexInput(event.detail.value)
+    this.setData({ tempHexInput: value })
+    if (/^#[0-9A-F]{6}$/.test(value)) {
+      this.updateTempColorState({ hex: value })
+    }
+  },
+
+  handleHexBlur(event) {
+    const value = normalizeHexInput(event.detail.value)
+    if (/^#[0-9A-F]{6}$/.test(value)) {
+      this.updateTempColorState({ hex: value })
+      return
+    }
+    this.setData({ tempHexInput: this.data.tempColor.hex })
+  },
+
+  selectTempColorPreset(event) {
+    const { key } = event.currentTarget.dataset
+    const nextColor = (this.data.savedColors || []).find((item) => item.key === key)
+    if (nextColor) {
+      this.updateTempColorState(nextColor)
+    }
+  },
+
+  updateTempColorState(colorObj) {
+    const nextInput = Object.assign({}, this.data.tempColor || this.data.customColor, colorObj)
+    if ('h' in colorObj || 's' in colorObj || 'v' in colorObj) {
+      delete nextInput.hex
+      delete nextInput.red
+      delete nextInput.green
+      delete nextInput.blue
+      delete nextInput.rgba
+      delete nextInput.hexNoAlpha
+    } else if ('hex' in colorObj || 'red' in colorObj) {
+      delete nextInput.h
+      delete nextInput.s
+      delete nextInput.v
+    }
+    const customColor = buildCustomColor(nextInput)
+    this.setData({
+      isAdjustingCustomColor: true,
+      tempColor: customColor,
+      tempColorStyle: this.buildTempColorStyle(customColor),
+      tempHexInput: customColor.hex,
+      customColor: customColor,
+      customColorStyle: this.buildCustomColorStyle(customColor),
+      colorBoardStyle: this.buildColorBoardStyle(customColor),
+      colorBoardCursorStyle: this.buildColorBoardCursorStyle(customColor),
+      hueThumbStyle: this.buildHueThumbStyle(customColor),
+      alphaThumbStyle: this.buildAlphaThumbStyle(customColor),
+      selectedColor: customColor.hex,
+      selectedColorLabel: this.getColorLabel(customColor.hex, customColor),
+      colorActionText: '预览颜色',
+      selectedColorOption: this.findColorOption(customColor.hex, customColor),
+      'ambient.color': customColor.hex
+    })
+  },
+
+  saveCurrentColor() {
+    const currentColor = buildCustomColor(this.data.tempColor)
+    const savedColors = this.data.savedColors || []
+    if (savedColors.some((c) => c.key === currentColor.key)) {
+      wx.showToast({ title: '已在色板中', icon: 'none' })
+      return
+    }
+    if (savedColors.length >= 20) {
+      wx.showToast({ title: '色板已满，请先删除', icon: 'none' })
+      return
+    }
+    const newColors = [...savedColors, currentColor]
+    this.setData({ savedColors: newColors })
+    getApp().updateSceneCenter({ savedColors: newColors })
+    wx.showToast({ title: '已存入色板', icon: 'success' })
+  },
+
+  removeSavedColor(event) {
+    const { key } = event.currentTarget.dataset
+    const savedColors = this.data.savedColors || []
+    const newColors = savedColors.filter((c) => c.key !== key)
+    this.setData({ savedColors: newColors })
+    getApp().updateSceneCenter({ savedColors: newColors })
   },
 
   previewBrightness(event) {

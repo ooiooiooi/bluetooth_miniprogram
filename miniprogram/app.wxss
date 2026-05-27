@@ -3,6 +3,7 @@ page {
   background: #F2F2F7;
   color: #1C1C1E;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+  font-size: 28rpx;
 }
 
 .view-page {
@@ -10,6 +11,7 @@ page {
   padding: 28rpx 24rpx calc(env(safe-area-inset-bottom) + 188rpx);
   box-sizing: border-box;
   transition: background 180ms ease, color 180ms ease;
+  overflow-x: hidden;
 }
 
 .top-safe {
@@ -40,7 +42,7 @@ page {
 .page-hero__eyebrow {
   display: block;
   color: #7084a3;
-  font-size: 22rpx;
+  font-size: 24rpx;
   letter-spacing: 4rpx;
   text-transform: uppercase;
 }
@@ -48,7 +50,7 @@ page {
 .page-hero__title {
   display: block;
   margin-top: 14rpx;
-  font-size: 44rpx;
+  font-size: 48rpx;
   font-weight: 700;
   line-height: 1.24;
 }
@@ -57,7 +59,7 @@ page {
   display: block;
   margin-top: 14rpx;
   color: #7e8ea6;
-  font-size: 24rpx;
+  font-size: 26rpx;
   line-height: 1.7;
 }
 
@@ -76,7 +78,7 @@ page {
   gap: 16rpx;
   margin-top: 18rpx;
   color: #8a96a8;
-  font-size: 22rpx;
+  font-size: 24rpx;
   line-height: 1.6;
 }
 
@@ -90,13 +92,13 @@ page {
 }
 
 .section-title text:first-child {
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: 600;
   line-height: 1.4;
 }
 
 .section-title text:last-child {
-  font-size: 22rpx;
+  font-size: 24rpx;
   color: #94a0b4;
   line-height: 1.5;
   text-align: right;
@@ -112,7 +114,7 @@ page {
   border-radius: 999rpx;
   background: #eef3ff;
   color: #4f6fff;
-  font-size: 22rpx;
+  font-size: 24rpx;
   box-sizing: border-box;
 }
 
@@ -144,11 +146,11 @@ page {
   display: block;
   margin-bottom: 10rpx;
   color: #8692a5;
-  font-size: 22rpx;
+  font-size: 24rpx;
 }
 
 .metric-value {
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: 600;
 }
 
@@ -160,7 +162,7 @@ page {
   height: 84rpx;
   border-radius: 999rpx;
   line-height: 1.2;
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: 600;
   padding: 0 24rpx;
   box-sizing: border-box;
@@ -332,7 +334,7 @@ page {
   display: block;
   padding-left: 20rpx;
   color: #1C1C1E;
-  font-size: 28rpx;
+  font-size: 30rpx;
   font-weight: 600;
 }
 
@@ -341,14 +343,14 @@ page {
   padding-left: 20rpx;
   margin-top: 8rpx;
   color: #8E8E93;
-  font-size: 24rpx;
+  font-size: 26rpx;
   line-height: 1.5;
 }
 
 .feedback-banner__tag {
   margin-top: 2rpx;
   color: #C7C7CC;
-  font-size: 20rpx;
+  font-size: 22rpx;
 }
 
 .empty-card {
@@ -372,7 +374,7 @@ page {
 
 .empty-card__title {
   display: block;
-  font-size: 30rpx;
+  font-size: 32rpx;
   font-weight: 600;
 }
 
@@ -380,7 +382,7 @@ page {
   display: block;
   margin-top: 14rpx;
   color: #8692a5;
-  font-size: 24rpx;
+  font-size: 26rpx;
   line-height: 1.7;
 }
 

@@ -66,36 +66,17 @@
     </view>
   </view>
 
-  <view class="custom-color-panel">
-    <view class="custom-color-panel__head">
-      <view class="custom-color-preview" style="{{customColorStyle}}"></view>
-      <view class="custom-color-meta">
+  <view class="custom-color-panel panel">
+    <view class="custom-color-trigger" bindtap="openColorPicker">
+      <view class="custom-color-trigger__preview" style="{{customColorStyle}}"></view>
+      <view class="custom-color-trigger__copy">
         <text class="scene-item__tag">自定义颜色</text>
-        <text class="custom-color-title">自定义调色板</text>
-        <text class="custom-color-hex">{{customColor.hex}}</text>
-        <text class="custom-color-tip">自定义颜色是基础三原色的组合色彩哦</text>
+        <text class="custom-color-trigger__title">自定义调色板</text>
+        <text class="custom-color-trigger__hex">{{customColor.hex}}</text>
+        <text class="custom-color-trigger__tip">打开调色板后可直接拖拽选色并实时预览</text>
       </view>
+      <view class="custom-color-trigger__action">编辑</view>
     </view>
-
-    <view class="rgb-sliders">
-      <view class="rgb-row">
-        <text class="rgb-label rgb-label--r">R</text>
-        <slider class="rgb-slider" min="0" max="255" value="{{customColor.red}}" data-channel="red" bindchanging="handleCustomColorChanging" bindchange="handleCustomColorChange" activeColor="#ff5959" backgroundColor="rgba(255, 89, 89, 0.15)" block-color="#ff5959" block-size="20"/>
-        <text class="rgb-value">{{customColor.red}}</text>
-      </view>
-      <view class="rgb-row">
-        <text class="rgb-label rgb-label--g">G</text>
-        <slider class="rgb-slider" min="0" max="255" value="{{customColor.green}}" data-channel="green" bindchanging="handleCustomColorChanging" bindchange="handleCustomColorChange" activeColor="#10c469" backgroundColor="rgba(16, 196, 105, 0.15)" block-color="#10c469" block-size="20"/>
-        <text class="rgb-value">{{customColor.green}}</text>
-      </view>
-      <view class="rgb-row">
-        <text class="rgb-label rgb-label--b">B</text>
-        <slider class="rgb-slider" min="0" max="255" value="{{customColor.blue}}" data-channel="blue" bindchanging="handleCustomColorChanging" bindchange="handleCustomColorChange" activeColor="#3875ff" backgroundColor="rgba(56, 117, 255, 0.15)" block-color="#3875ff" block-size="20"/>
-        <text class="rgb-value">{{customColor.blue}}</text>
-      </view>
-    </view>
-
-    <button class="primary-button custom-color-btn" bindtap="applyCustomColor" disabled="{{actionBusy}}">{{actionBusy ? '处理中...' : '写入颜色'}}</button>
   </view>
 
 
@@ -161,11 +142,6 @@
       </view>
     </view>
 
-    <view class="linkage-summary">
-      <text class="linkage-summary__title">{{linkageSummary.title}}</text>
-      <text class="linkage-summary__detail">{{linkageSummary.detail}}</text>
-    </view>
-
     <view class="linkage-rule-list">
       <block wx:for="{{linkageCards}}" wx:for-item="card" wx:key="key">
         <view class="linkage-rule {{card.enabled ? 'linkage-rule--active' : ''}}">
@@ -187,17 +163,17 @@
             </view>
           </view>
 
-          <view class="linkage-color-groups">
+          <view wx:if="{{card.enabled}}" class="linkage-color-groups">
             <block wx:for="{{card.colorSlots}}" wx:for-item="slot" wx:key="field">
               <view class="linkage-color-group">
-                <view class="linkage-color-group__head">
+                <view class="linkage-color-group__head" data-rule="{{card.key}}" data-field="{{slot.field}}" bindtap="toggleLinkageColorPalette">
                   <text class="linkage-color-group__label">{{slot.label}}</text>
                   <view class="linkage-color-group__current">
                     <view class="linkage-color-group__current-dot" style="background: {{slot.color}};"></view>
                     <text class="linkage-color-group__current-text">{{slot.colorLabel}}</text>
                   </view>
                 </view>
-                <view class="linkage-color-palette">
+                <view class="linkage-color-palette {{expandedLinkagePalette === card.key + '-' + slot.field ? 'linkage-color-palette--show' : ''}}">
                   <block wx:for="{{linkagePalette}}" wx:for-item="palette" wx:key="hex">
                     <view
                       class="linkage-palette {{palette.hex === slot.color ? 'linkage-palette--active' : ''}}"
@@ -211,12 +187,23 @@
                       <text class="linkage-palette__label">{{palette.name}}</text>
                     </view>
                   </block>
+                  <view
+                    class="linkage-palette"
+                    bindtap="openColorPicker"
+                    data-mode="linkage"
+                    data-rule="{{card.key}}"
+                    data-field="{{slot.field}}"
+                    data-color="{{slot.color}}"
+                  >
+                    <view class="linkage-palette__dot" style="background: conic-gradient(red, yellow, lime, aqua, blue, magenta, red);"></view>
+                    <text class="linkage-palette__label">自定义</text>
+                  </view>
                 </view>
               </view>
             </block>
           </view>
 
-          <view wx:if="{{card.supportsThreshold}}" class="linkage-thresholds">
+          <view wx:if="{{card.enabled && card.supportsThreshold}}" class="linkage-thresholds">
             <view class="linkage-threshold">
               <text class="linkage-threshold__label">低速阈值</text>
               <view class="linkage-threshold__controls">
@@ -253,6 +240,97 @@
           </view>
         </view>
       </block>
+    </view>
+  </view>
+
+  <!-- Color Picker Popup -->
+  <view class="color-picker-mask {{isColorPickerOpen ? 'color-picker-mask--show' : ''}}" bindtap="closeColorPicker" catchtouchmove="noop"></view>
+  <view class="color-picker-popup {{isColorPickerOpen ? 'color-picker-popup--show' : ''}}">
+    <view class="color-picker-popup__header" catchtouchmove="noop">
+      <view class="color-picker-popup__heading">
+        <text class="color-picker-popup__title">选择颜色</text>
+        <text class="color-picker-popup__subtitle">拖拽调色板实时预览，确认后同步到当前氛围灯</text>
+      </view>
+      <view class="color-picker-popup__close" bindtap="closeColorPicker">
+        <text>关闭</text>
+      </view>
+    </view>
+
+    <scroll-view class="color-picker-popup__body" scroll-y="true">
+      <view class="color-picker-preview" style="{{tempColorStyle}}">
+        <view class="color-picker-preview__content">
+          <text class="color-picker-preview__eyebrow">实时预览</text>
+          <text class="color-picker-preview__hex">{{tempColor.hex}}</text>
+          <view class="color-picker-preview__meta">
+            <text class="color-picker-preview__chip">Hue {{tempColor.h}}°</text>
+            <text class="color-picker-preview__chip">RGB {{tempColor.red}}, {{tempColor.green}}, {{tempColor.blue}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="color-picker-section">
+        <view class="color-picker-section__head">
+          <text class="color-picker-section__title">我的色板</text>
+          <view class="color-picker-section__action" bindtap="saveCurrentColor">收藏</view>
+        </view>
+        <view class="color-picker-presets">
+          <block wx:for="{{savedColors}}" wx:key="key">
+            <view class="color-picker-preset-wrapper">
+              <view class="color-picker-preset {{tempColor.key === item.key ? 'color-picker-preset--active' : ''}}" style="background: {{item.rgba}}" data-key="{{item.key}}" bindtap="selectTempColorPreset"></view>
+              <view class="color-picker-preset-remove" data-key="{{item.key}}" catchtap="removeSavedColor">×</view>
+            </view>
+          </block>
+          <view class="color-picker-preset-add" bindtap="saveCurrentColor">
+            <text>+</text>
+          </view>
+        </view>
+        <text wx:if="{{!savedColors.length}}" class="color-picker-empty">还没有收藏颜色，拖拽选中后可一键加入色板。</text>
+      </view>
+
+      <view class="color-picker-section">
+        <text class="color-picker-section__title">调色板</text>
+        <view
+          id="scene-color-board"
+          class="color-board"
+          bindtap="handleColorBoardTap"
+          catchtouchstart="handleColorBoardTouchStart"
+          catchtouchmove="handleColorBoardTouch"
+        >
+          <view class="color-board__layers" style="{{colorBoardStyle}}">
+            <view class="color-board__base"></view>
+            <view class="color-board__light"></view>
+            <view class="color-board__shade"></view>
+          </view>
+          <view class="color-board__cursor" style="{{colorBoardCursorStyle}}"></view>
+        </view>
+        <view class="color-picker-metric">
+          <text>饱和度 {{tempColor.s}}%</text>
+          <text>亮度 {{tempColor.v}}%</text>
+        </view>
+        <view
+          id="scene-hue-track"
+          class="hue-track"
+          bindtap="handleHueTrackTap"
+          catchtouchstart="handleHueTrackTouchStart"
+          catchtouchmove="handleHueTrackTouch"
+        >
+          <view class="color-slider__rail hue-track__rail" style="background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);"></view>
+          <view class="color-slider__thumb hue-slider__thumb" style="{{hueThumbStyle}}"></view>
+        </view>
+      </view>
+
+      <view class="color-picker-section">
+        <view class="color-picker-section__head">
+          <text class="color-picker-section__title">HEX</text>
+          <text class="color-picker-section__caption">输入 6 位十六进制色值</text>
+        </view>
+        <input class="color-picker-hex-input" value="{{tempHexInput}}" bindinput="handleHexInput" bindblur="handleHexBlur" confirm-type="done" maxlength="7"/>
+      </view>
+    </scroll-view>
+
+    <view class="color-picker-popup__footer" catchtouchmove="noop">
+      <button class="ghost-button color-picker-popup__btn color-picker-popup__btn--cancel" bindtap="closeColorPicker">取消</button>
+      <button class="primary-button color-picker-popup__btn" bindtap="confirmColorPicker" disabled="{{actionBusy}}">{{actionBusy ? '写入中...' : '写入颜色'}}</button>
     </view>
   </view>
 </view>

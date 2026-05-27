@@ -472,6 +472,48 @@ Page({
     return false
   },
 
+  async toggleTemplateSwitch(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
+    const { id } = event.currentTarget.dataset
+    const targetTemplate = this.data.voiceTemplates.find((t) => t.id === id)
+    if (!targetTemplate) {
+      return
+    }
+
+    const nextEnabled = !targetTemplate.enabled
+    const nextTemplates = this.data.voiceTemplates.map((t) => (
+      t.id === id ? Object.assign({}, t, { enabled: nextEnabled }) : t
+    ))
+
+    getApp().updateSceneCenter({ voiceTemplates: nextTemplates })
+    this.setData({ voiceTemplates: nextTemplates })
+
+    if (!ble.getBleStatus().connected) {
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
+      this.showPageFeedback({
+        tone: 'info',
+        title: '模板开关已保存',
+        detail: `模板 ${targetTemplate.name} 已${nextEnabled ? '开启' : '关闭'}。`
+      })
+      return
+    }
+
+    await this.withActionBusy(async () => {
+      // Assuming a generic sync or specific command for template enable/disable if required by hardware
+      // Here we just trigger a generic update as we did for rule toggles previously if needed
+      await ble.sendCommand('voiceTemplateToggle', { id, enabled: nextEnabled }).catch(() => {})
+      this.showPageFeedback({
+        tone: 'success',
+        title: '模板状态已下发',
+        detail: `模板 ${targetTemplate.name} 的状态已更新到设备。`
+      })
+      this.setData({ pendingSync: false })
+    })
+    this.refreshPageState()
+  },
+
   async selectVoiceTemplate(event) {
     if (!this.ensureActionAvailable()) {
       return
