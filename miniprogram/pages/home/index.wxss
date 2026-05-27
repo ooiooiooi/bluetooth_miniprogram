@@ -3,6 +3,8 @@
 }
 
 .home-reference {
+  position: relative;
+  z-index: 1;
   padding: 34rpx 28rpx 32rpx;
   background: #FFFFFF;
   border: none;
@@ -11,21 +13,30 @@
 }
 
 .home-reference__header {
+  position: relative;
+  z-index: 6;
+  isolation: isolate;
   display: block;
 }
 
 .home-reference__title-row {
+  position: relative;
+  z-index: 3;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  gap: 20rpx;
   width: 100%;
   margin-top: 12rpx;
   padding: 0;
 }
 
 .home-reference__title-copy {
+  position: relative;
+  z-index: 3;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   justify-content: center;
   flex: 1;
   min-width: 0;
@@ -34,6 +45,8 @@
 }
 
 .home-reference__avatar-button {
+  position: relative;
+  z-index: 4;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -54,6 +67,8 @@
 }
 
 .home-reference__avatar {
+  position: relative;
+  z-index: 1;
   width: 92rpx;
   height: 92rpx;
   border-radius: 50%;
@@ -71,6 +86,8 @@
 }
 
 .home-reference__headline {
+  position: relative;
+  z-index: 2;
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -96,18 +113,26 @@
 }
 
 .home-reference__brand-editor {
-  display: flex;
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .home-reference__nickname-wrapper {
   position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
-  min-width: 140rpx;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 104rpx);
+  overflow: hidden;
 }
 
 .home-reference__nickname-input {
@@ -123,15 +148,18 @@
   border: none;
   background: transparent;
   color: transparent; /* 文字用底下的 measure 撑开和显示，input 只负责点击和原生层 */
-  caret-color: #4f6fff;
+  caret-color: transparent;
   font-size: 36rpx;
   font-weight: 700;
   line-height: 52rpx;
   text-align: left;
-  z-index: 2;
+  z-index: 1;
+  opacity: 0;
 }
 
 .home-reference__nickname-measure {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   min-height: 52rpx;
@@ -139,7 +167,10 @@
   font-size: 36rpx;
   font-weight: 700;
   line-height: 52rpx;
-  white-space: pre;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-reference__nickname-placeholder {
@@ -150,8 +181,10 @@
 }
 
 .home-reference__brand-suffix {
+  position: relative;
+  z-index: 2;
   flex-shrink: 0;
-  margin-left: 8rpx;
+  margin-left: 4rpx;
   color: #2b3445;
   font-size: 36rpx;
   font-weight: 700;
@@ -159,6 +192,8 @@
 }
 
 .home-reference__brand-tip {
+  position: relative;
+  z-index: 2;
   display: block;
   margin-top: 8rpx;
   color: #9ba9bf;
@@ -167,6 +202,8 @@
 }
 
 .home-reference__theme-switch {
+  position: relative;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -189,6 +226,8 @@
 }
 
 .home-reference__stats {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -247,6 +286,8 @@
 }
 
 .home-reference__score-bars {
+  position: relative;
+  z-index: 2;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18rpx;
@@ -288,6 +329,8 @@
 }
 
 .home-reference__service {
+  position: relative;
+  z-index: 2;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -319,6 +362,8 @@
 }
 
 .home-reference .vehicle-stage {
+  position: relative;
+  z-index: 1;
   margin: 28rpx 0 0;
   min-height: 320rpx;
   padding: 8rpx 0 0;
@@ -413,6 +458,8 @@
 }
 
 .home-reference__sync {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
