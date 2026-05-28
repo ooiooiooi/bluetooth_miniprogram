@@ -1165,7 +1165,21 @@ Page({
     const ratio = rect.width ? (offsetX / rect.width) : 0
     if (field === 'h') {
       this.updateTempColorState({ h: Math.round(ratio * 360) })
+    } else if (field === 'alpha') {
+      this.updateTempColorState({ alpha: Math.round(ratio * 100) })
     }
+  },
+
+  handleAlphaTrackTap(event) {
+    this.updateTrackValueFromEvent(event, 'alpha')
+  },
+
+  handleAlphaTrackTouchStart(event) {
+    this.updateTrackValueFromEvent(event, 'alpha')
+  },
+
+  handleAlphaTrackTouch(event) {
+    this.updateTrackValueFromEvent(event, 'alpha')
   },
 
   handleHueTrackTap(event) {

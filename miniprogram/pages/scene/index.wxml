@@ -263,6 +263,7 @@
           <text class="color-picker-preview__hex">{{tempColor.hex}}</text>
           <view class="color-picker-preview__meta">
             <text class="color-picker-preview__chip">Hue {{tempColor.h}}°</text>
+            <text class="color-picker-preview__chip">Alpha {{tempColor.alpha}}%</text>
             <text class="color-picker-preview__chip">RGB {{tempColor.red}}, {{tempColor.green}}, {{tempColor.blue}}</text>
           </view>
         </view>
@@ -303,19 +304,27 @@
           </view>
           <view class="color-board__cursor" style="{{colorBoardCursorStyle}}"></view>
         </view>
-        <view class="color-picker-metric">
-          <text>饱和度 {{tempColor.s}}%</text>
-          <text>亮度 {{tempColor.v}}%</text>
-        </view>
+        
         <view
           id="scene-hue-track"
-          class="hue-track"
+          class="hue-track color-slider"
           bindtap="handleHueTrackTap"
           catchtouchstart="handleHueTrackTouchStart"
           catchtouchmove="handleHueTrackTouch"
         >
           <view class="color-slider__rail hue-track__rail" style="background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);"></view>
           <view class="color-slider__thumb hue-slider__thumb" style="{{hueThumbStyle}}"></view>
+        </view>
+
+        <view
+          id="scene-alpha-track"
+          class="alpha-track color-slider"
+          bindtap="handleAlphaTrackTap"
+          catchtouchstart="handleAlphaTrackTouchStart"
+          catchtouchmove="handleAlphaTrackTouch"
+        >
+          <view class="color-slider__rail alpha-track__rail" style="background: linear-gradient(to right, transparent, {{tempColor.hexNoAlpha}});"></view>
+          <view class="color-slider__thumb alpha-slider__thumb" style="{{alphaThumbStyle}}"></view>
         </view>
       </view>
 
