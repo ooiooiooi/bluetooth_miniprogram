@@ -878,6 +878,7 @@ Page({
       return
     }
     const { color } = event.currentTarget.dataset
+    const previousColor = this.data.selectedColor
     const app = getApp()
     this.setData({
       selectedColor: color,
@@ -905,6 +906,14 @@ Page({
         detail: `${color} 已写入当前氛围灯颜色。`
       })
       this.setData({ pendingSync: false })
+    }).catch(() => {
+      this.setData({
+        selectedColor: previousColor,
+        selectedColorLabel: this.getColorLabel(previousColor),
+        selectedColorOption: this.findColorOption(previousColor),
+        'ambient.color': previousColor
+      })
+      app.updateSceneCenter({ selectedColor: previousColor })
     })
     this.refreshPageState()
   },
