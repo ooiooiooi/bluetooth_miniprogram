@@ -356,6 +356,21 @@ Page({
     return false
   },
 
+  ensureAuthorized() {
+    if (!this.ensureConnected()) {
+      return false
+    }
+    if (ble.isAuthorized()) {
+      return true
+    }
+    this.showPageFeedback({
+      tone: 'warn',
+      title: '设备未鉴权',
+      detail: '请先完成设备安全校验，再下发语音与音效相关指令。'
+    })
+    return false
+  },
+
   openDeviceManager() {
     if (wx.switchTab) {
       wx.switchTab({ url: '/pages/home/index' })
@@ -368,12 +383,12 @@ Page({
       return
     }
 
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       if (!silent) {
         this.showPageFeedback({
           tone: 'warn',
-          title: '请先连接蓝牙设备',
-          detail: '连接成功后，才能同步语音模块配置。'
+          title: '设备不可用',
+          detail: '请先连接并完成设备鉴权，再同步语音模块配置。'
         })
       }
       return
@@ -501,9 +516,11 @@ Page({
     }
 
     await this.withActionBusy(async () => {
-      // Assuming a generic sync or specific command for template enable/disable if required by hardware
-      // Here we just trigger a generic update as we did for rule toggles previously if needed
-      await ble.sendCommand('voiceTemplateToggle', { id, enabled: nextEnabled }).catch(() => {})
+      await ble.sendCommand('speakerTemplate', {
+        templateId: targetTemplate.id,
+        templateName: targetTemplate.name,
+        enabled: nextEnabled
+      })
       this.showPageFeedback({
         tone: 'success',
         title: '模板状态已下发',
@@ -592,7 +609,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
 
@@ -802,7 +819,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
 
@@ -828,7 +845,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
 
@@ -855,7 +872,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
 
@@ -891,7 +908,7 @@ Page({
     }
     const { id } = event.currentTarget.dataset
     const preset = this.data.presetSounds.find((item) => item.id === id)
-    if (!preset || !this.ensureConnected()) {
+    if (!preset || !this.ensureAuthorized()) {
       return
     }
 
@@ -982,7 +999,7 @@ Page({
     }
     const { id } = event.currentTarget.dataset
     const slot = this.data.customSoundSlots.find((item) => item.id === id)
-    if (!slot || !this.ensureConnected()) {
+    if (!slot || !this.ensureAuthorized()) {
       return
     }
 
@@ -1041,7 +1058,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
     const { id, source } = event.currentTarget.dataset
@@ -1078,7 +1095,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
 
@@ -1137,7 +1154,7 @@ Page({
     }
     const { key } = event.currentTarget.dataset
     const sound = this.data.drivingSoundItems.find((item) => item.key === key)
-    if (!sound || !this.ensureConnected()) {
+    if (!sound || !this.ensureAuthorized()) {
       return
     }
 
@@ -1183,7 +1200,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureConnected()) {
+    if (!this.ensureAuthorized()) {
       return
     }
 

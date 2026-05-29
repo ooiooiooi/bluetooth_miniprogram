@@ -313,12 +313,7 @@ App({
   onLaunch() {
     this.loadAppState()
     this.bindSystemThemeChange()
-    
-    // 强制清理历史假数据，测试“首次绑定”流程
-    this.globalData.keyCenter.keyList = []
-    this.globalData.keyCenter.shareRecords = []
-    this.persistAppState()
-    
+
     ble.setBleConfig(this.globalData.protocolCenter)
     console.log('BluetoothMini miniapp launched')
   },

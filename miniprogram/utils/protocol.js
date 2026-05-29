@@ -55,16 +55,48 @@ function getProtocolConfig() {
   return Object.assign({}, protocolConfig)
 }
 
+function normalizePayloadForCommand(commandName, payload = {}) {
+  const nextPayload = Object.assign({}, payload)
+
+  if (commandName === 'ambient.color') {
+    if (!nextPayload.hex && nextPayload.color) {
+      nextPayload.hex = nextPayload.color
+    }
+    return nextPayload
+  }
+
+  if (commandName === 'ambient.brightness') {
+    if (nextPayload.value === undefined && nextPayload.brightness !== undefined) {
+      nextPayload.value = nextPayload.brightness
+    }
+    return nextPayload
+  }
+
+  if (commandName === 'voice.rule') {
+    if (!nextPayload.rule && nextPayload.ruleKey) {
+      nextPayload.rule = nextPayload.ruleKey
+    }
+    if (nextPayload.state === undefined && typeof nextPayload.enabled === 'boolean') {
+      nextPayload.state = nextPayload.enabled
+    }
+    return nextPayload
+  }
+
+  return nextPayload
+}
+
 function encodeCommand(commandKeyOrName, payload = {}) {
   const command = getCommandMeta(commandKeyOrName)
+  const commandName = command ? command.name : commandKeyOrName
+  const normalizedPayload = normalizePayloadForCommand(commandName, payload)
   const seq = nextSequence()
   const frameObject = {
     version: protocolConfig.version,
     seq,
     type: 'command',
-    command: command ? command.name : commandKeyOrName,
+    command: commandName,
     commandCode: command ? command.code : '0x00',
-    payload,
+    payload: normalizedPayload,
     timestamp: Date.now()
   }
 

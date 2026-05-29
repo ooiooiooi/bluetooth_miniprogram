@@ -687,7 +687,7 @@ Page({
       'connection.channelText': channelTail,
       'connection.errorText': bleStatus.lastError || '无异常',
       'connection.deviceId': bleStatus.deviceId || '',
-      'vehicle.authorization': connected ? '已授权' : '待连接',
+      'vehicle.authorization': vehicleState.authorization || (connected ? '待鉴权' : '待连接'),
       'vehicle.connection': connected ? '蓝牙已连接' : '蓝牙未连接',
       'vehicle.device': bleStatus.deviceName || '未选择设备',
       'vehicle.lastSync': bleStatus.lastSync || '--:--',

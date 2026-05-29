@@ -40,7 +40,8 @@ const state = {
   lastTxPacket: null,
   lastRxPacket: null,
   vehicleState: getDefaultVehicleState(),
-  listeners: []
+  listeners: [],
+  pendingCommands: {}
 }
 
 function supportsWxBle() {
@@ -49,6 +50,10 @@ function supportsWxBle() {
 
 function updateState(patch) {
   Object.assign(state, patch)
+}
+
+function isAuthorized() {
+  return state.vehicleState && state.vehicleState.authorization === '已授权'
 }
 
 function appendLog(level, title, detail) {
@@ -538,6 +543,17 @@ function handleIncomingValue(rawValue, source = 'notify') {
   updateState({
     lastRxPacket: clonePacket(decoded.raw)
   })
+
+  if (decoded.seq && state.pendingCommands[decoded.seq]) {
+    const pending = state.pendingCommands[decoded.seq]
+    delete state.pendingCommands[decoded.seq]
+    clearTimeout(pending.timer)
+    if (decoded.ok) {
+      pending.resolve(decoded)
+    } else {
+      pending.reject(new Error(decoded.message || '设备返回失败'))
+    }
+  }
 
   if (!decoded.ok) {
     updateState({
@@ -1073,21 +1089,31 @@ function connectDevice(options = {}) {
 }
 
 function triggerAuthLogin(deviceId) {
-    return new Promise((resolve, reject) => {
-      // 真实商业产品这里会拿存储的 Token 去向硬件发起挑战
-      sendCommand('auth.login', { token: 'mock_token', timestamp: Date.now() })
-        .then(() => {
+  return new Promise((resolve, reject) => {
+    const storage = getStorage()
+    const token = storage ? storage.getStorageSync('bluetoothMini.masterToken') : ''
+
+    if (!token) {
+      updateVehicleState({ authorization: '未授权' })
+      reject(new Error('未找到绑定凭证，请先完成设备绑定'))
+      return
+    }
+
+    sendCommand('auth.login', { token, timestamp: Date.now() })
+      .then((result) => {
+        if (result && result.vehicleDelta && result.vehicleDelta.authorization) {
+          updateVehicleState({ authorization: result.vehicleDelta.authorization })
+        } else {
           updateVehicleState({ authorization: '已授权' })
-          resolve()
-        })
-        .catch((err) => {
-          // 在真实环境中，未绑定或鉴权失败应抛出错误，阻止连接进入可用状态
-          // 此处放宽限制方便调试
-          updateVehicleState({ authorization: '未授权' })
-          resolve()
-        })
-    })
-  }
+        }
+        resolve()
+      })
+      .catch((err) => {
+        updateVehicleState({ authorization: '未授权' })
+        closeDeviceConnectionSilently(deviceId).finally(() => reject(err))
+      })
+  })
+}
 
 let reconnectTimer = null
 let reconnectCount = 0
@@ -1400,10 +1426,23 @@ function createMockResponse(commandName, payload, packet) {
 
 function sendCommand(commandKeyOrName, payload = {}) {
   const { command, commandCode, frame, seq } = encodeCommand(commandKeyOrName, payload)
+  const meta = getCommandMeta(commandKeyOrName)
 
   if (!state.connected && !state.mockMode) {
     appendLog('warn', '发送失败', '蓝牙未连接')
     return Promise.reject(new Error('蓝牙未连接'))
+  }
+
+  if (
+    meta &&
+    !state.mockMode &&
+    meta.name !== 'auth.bind' &&
+    meta.name !== 'auth.login' &&
+    meta.name !== 'system.ping' &&
+    !isAuthorized()
+  ) {
+    appendLog('warn', '发送失败', `${command} 未鉴权`)
+    return Promise.reject(new Error('设备未鉴权'))
   }
 
   const task = new Promise((resolve, reject) => {
@@ -1445,9 +1484,19 @@ function sendCommand(commandKeyOrName, payload = {}) {
       commandId: command,
       timestamp: Date.now(),
       resolve: () => {
-        // 在真实环境中，这里只是发送成功，还需要等待 notify 返回的 ACK 才算最终 resolve
-        // 此处暂且直接 resolve() 满足当前大部分前端逻辑
-        resolve({ ok: true, command })
+        const timer = setTimeout(() => {
+          if (state.pendingCommands[seq]) {
+            delete state.pendingCommands[seq]
+            reject(new Error('等待设备回执超时'))
+          }
+        }, 3000)
+
+        state.pendingCommands[seq] = {
+          resolve,
+          reject,
+          timer,
+          command
+        }
       },
       reject: (err) => {
         appendLog('error', 'TX 失败', err.message || command)
@@ -1485,5 +1534,6 @@ module.exports = {
   handleIncomingValue,
   getBleStatus,
   setBleConfig,
+  isAuthorized,
   sendCommand
 }

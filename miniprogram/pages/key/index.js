@@ -486,15 +486,34 @@ Page({
   executeAuthBind(qrContent) {
     wx.showLoading({ title: '正在绑定设备...', mask: true })
     const app = getApp()
-    // 模拟连接与握手流程
-    ble.connectDevice({
-      deviceId: 'mock-catbox-pro',
-      name: '猫哥车盒 Pro'
+    const bleStatus = ble.getBleStatus()
+
+    if (!bleStatus.connected || !bleStatus.deviceId) {
+      wx.hideLoading()
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先连接设备',
+        detail: '完成蓝牙连接后，再扫描绑定二维码。'
+      })
+      return
+    }
+
+    ble.sendCommand('auth.bind', { key: qrContent }).then((result) => {
+      const vehicleDelta = result && result.vehicleDelta ? result.vehicleDelta : {}
+      const storage = typeof wx !== 'undefined' ? wx : null
+      if (storage && vehicleDelta.masterToken && typeof storage.setStorageSync === 'function') {
+        storage.setStorageSync('bluetoothMini.masterToken', vehicleDelta.masterToken)
+      }
+
+      if (!storage || !vehicleDelta.masterToken) {
+        throw new Error('设备未返回绑定凭证')
+      }
+
+      return ble.sendCommand('auth.login', {
+        token: vehicleDelta.masterToken,
+        timestamp: Date.now()
+      })
     }).then(() => {
-      // 成功连接后，下发 auth.bind 获取主钥匙 Token
-      return ble.sendCommand('auth.bind', { key: qrContent })
-    }).then(() => {
-      // 绑定成功，本地生成主钥匙
       app.addKey({
         type: 'BLE',
         name: '我的主钥匙 (手机)',

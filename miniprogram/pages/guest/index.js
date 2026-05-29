@@ -300,6 +300,11 @@ Page({
       return
     }
 
+    if (!ble.isAuthorized()) {
+      this.showPageFeedback({ tone: 'warn', title: '设备未鉴权', detail: '安全校验未完成，当前无法发送访客操作指令。' })
+      return
+    }
+
     const confirmed = await this.confirmSensitiveAction(label)
     if (!confirmed) {
       return

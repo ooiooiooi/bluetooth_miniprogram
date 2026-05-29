@@ -739,6 +739,21 @@ Page({
     return false
   },
 
+  ensureAuthorized() {
+    if (!this.ensureConnected()) {
+      return false
+    }
+    if (ble.isAuthorized()) {
+      return true
+    }
+    this.showPageFeedback({
+      tone: 'warn',
+      title: '设备未鉴权',
+      detail: '请先完成设备安全校验，再下发氛围灯配置。'
+    })
+    return false
+  },
+
   openDeviceManager() {
     if (wx.switchTab) {
       wx.switchTab({ url: '/pages/home/index' })
@@ -751,12 +766,12 @@ Page({
       return
     }
 
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       if (!silent) {
         this.showPageFeedback({
           tone: 'warn',
-          title: '请先连接蓝牙设备',
-          detail: '连接成功后，才能同步灯效与联动配置。'
+          title: '设备不可用',
+          detail: '请先连接并完成设备鉴权，再同步灯效与联动配置。'
         })
       }
       return
@@ -847,7 +862,7 @@ Page({
       'ambient.mode': mode
     })
     app.updateSceneCenter({ ambientMode: mode })
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
@@ -888,7 +903,7 @@ Page({
       'ambient.color': color
     })
     app.updateSceneCenter({ selectedColor: color })
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
@@ -939,7 +954,7 @@ Page({
       customAmbientColor: customColor
     })
 
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
@@ -1316,7 +1331,7 @@ Page({
     })
     getApp().updateSceneCenter({ ambientBrightness: brightness })
 
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
@@ -1350,7 +1365,7 @@ Page({
     this.setData({
       'ambient.enabled': nextEnabled
     })
-    if (!ble.getBleStatus().connected) {
+    if (!this.ensureAuthorized()) {
       this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
         tone: 'info',
