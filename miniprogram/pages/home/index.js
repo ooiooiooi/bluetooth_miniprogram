@@ -216,30 +216,7 @@ Page({
 
   async handleChooseWechatAvatar(event) {
     let avatarUrl = event && event.detail && event.detail.avatarUrl
-    let wechatNickname = ''
     
-    // 如果获取到了头像，尝试调用 getUserProfile 顺便抓取昵称
-    if (avatarUrl) {
-      try {
-        if (typeof wx.getUserProfile === 'function') {
-          const profileRes = await new Promise((resolve, reject) => {
-            wx.getUserProfile({
-              desc: '用于完善用户资料',
-              success: resolve,
-              fail: reject
-            })
-          })
-          if (profileRes && profileRes.userInfo) {
-            // 如果获取成功，优先使用 getUserProfile 里的高清头像和真实昵称
-            avatarUrl = profileRes.userInfo.avatarUrl || avatarUrl
-            wechatNickname = profileRes.userInfo.nickName || ''
-          }
-        }
-      } catch (err) {
-        console.warn('获取微信用户信息失败或被拒绝', err)
-      }
-    }
-
     if (!avatarUrl) {
       this.showPageFeedback({
         tone: 'info',
@@ -250,12 +227,7 @@ Page({
     }
 
     const savedAvatarUrl = await this.persistLocalImage(avatarUrl)
-    
-    // 如果拿到昵称，连同头像一起更新
     const patch = { avatarUrl: savedAvatarUrl }
-    if (wechatNickname) {
-      patch.nickName = wechatNickname
-    }
     
     const applied = this.applyWechatProfile(patch)
     if (!applied) {
@@ -264,14 +236,15 @@ Page({
     
     this.showPageFeedback({
       tone: 'success',
-      title: wechatNickname ? '资料已更新' : '头像已更新',
-      detail: wechatNickname ? '已同步微信头像和昵称。' : '首页顶部已切换为新的微信头像。'
+      title: '头像已更新',
+      detail: '首页顶部已切换为新的微信头像。'
     })
   },
 
   handleWechatNicknameInput(event) {
     const nickname = `${event && event.detail ? event.detail.value || '' : ''}`.trim()
     this._pendingNickname = nickname
+    this.setData({ 'vehicle.ownerName': nickname || '微信昵称' })
   },
 
   handleWechatNicknameBlur(event) {
@@ -280,10 +253,12 @@ Page({
       nickname = this._pendingNickname
     }
     if (!nickname) {
+      this.refreshBleStatus({ lightweight: true })
       return
     }
     const applied = this.applyWechatProfile({ nickName: nickname })
     if (!applied) {
+      this.refreshBleStatus({ lightweight: true })
       return
     }
     this._pendingNickname = ''
@@ -1068,11 +1043,21 @@ Page({
   noop() {},
 
   toggleAmbientLight() {
-    if (!ble.getBleStatus().connected) {
+    const bleStatus = ble.getBleStatus()
+    if (!bleStatus.connected) {
       this.showPageFeedback({
         tone: 'warn',
         title: '请先连接蓝牙设备',
         detail: '连接成功后，才能控制氛围灯开关。'
+      })
+      return
+    }
+
+    if (ble.getVehicleState().authorization !== '已授权') {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '设备未鉴权',
+        detail: '正在等待设备安全校验，请稍后再试。'
       })
       return
     }
@@ -1106,14 +1091,29 @@ Page({
       })
   },
 
+
+
   async handleQuickAction(event) {
     const { key, label } = event.currentTarget.dataset
+    if (!key) {
+      return
+    }
 
-    if (!ble.getBleStatus().connected) {
+    const bleStatus = ble.getBleStatus()
+    if (!bleStatus.connected) {
       this.showPageFeedback({
         tone: 'warn',
         title: '请先连接蓝牙设备',
         detail: '连接成功后，才能发送控车指令。'
+      })
+      return
+    }
+
+    if (ble.getVehicleState().authorization !== '已授权') {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '设备未鉴权',
+        detail: '正在等待设备安全校验，无法下发指令。'
       })
       return
     }
@@ -1123,8 +1123,14 @@ Page({
       return
     }
 
+    this.setData({
+      'actionVisual.currentKey': key
+    })
+    this.updateQuickActions()
+
     ble.sendCommand(key)
       .then(() => {
+        this.markActionComplete(key)
         this.showPageFeedback({
           tone: 'success',
           title: `${label}指令已发送`,
@@ -1132,6 +1138,10 @@ Page({
         })
       })
       .catch((error) => {
+        this.setData({
+          'actionVisual.currentKey': ''
+        })
+        this.updateQuickActions()
         this.showPageFeedback({
           tone: 'warn',
           title: '发送失败',
