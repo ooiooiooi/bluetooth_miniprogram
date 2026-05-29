@@ -28,12 +28,12 @@
   </view>
 
   <view wx:if="{{keyList.length > 0}}" class="action-grid">
-    <button class="primary-button action-grid__main" data-title="分享钥匙" bindtap="handleAction">
-      <text>新建分享</text>
-    </button>
-    <button class="ghost-button action-grid__sub" data-title="添加 NFC" bindtap="handleAction">绑定NFC卡</button>
-    <button class="ghost-button action-grid__sub" bindtap="toggleEmergencyMode">{{safety.emergencyMode ? '关闭紧急授权' : '开启紧急授权'}}</button>
-  </view>
+      <button class="primary-button action-grid__main" data-title="分享钥匙" bindtap="handleAction">
+        <text>新建分享</text>
+      </button>
+      <button class="ghost-button action-grid__sub" bindtap="scanToBindDevice">扫码添加</button>
+      <button class="ghost-button action-grid__sub" data-title="添加 NFC" bindtap="handleAction">绑定NFC卡</button>
+    </view>
 
   <view class="list-card panel">
     <view class="section-title">
@@ -56,10 +56,10 @@
     </block>
     
     <view wx:if="{{!keyList.length}}" class="empty-inline">
-      <text class="empty-inline__title">尚未绑定车盒</text>
-      <text class="empty-inline__desc">请先完成车盒的初始绑定，生成您的专属主钥匙。</text>
-      <button class="primary-button" style="margin-top: 24rpx;" data-title="添加 BLE" bindtap="handleAction">绑定车盒</button>
-    </view>
+        <text class="empty-inline__title">尚未绑定车盒</text>
+        <text class="empty-inline__desc">请先完成车盒的初始绑定，生成您的专属主钥匙。</text>
+        <button class="primary-button" style="margin-top: 24rpx;" bindtap="scanToBindDevice">扫码绑定</button>
+      </view>
     <view wx:elif="{{!filteredKeyList.length}}" class="empty-inline">
       <text class="empty-inline__title">当前筛选下暂无钥匙</text>
       <text class="empty-inline__desc">没有找到对应的钥匙记录。</text>

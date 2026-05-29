@@ -461,6 +461,63 @@ Page({
 
   noop() {},
 
+  scanToBindDevice() {
+    wx.scanCode({
+      onlyFromCamera: false,
+      scanType: ['qrCode'],
+      success: (res) => {
+        const result = res.result || ''
+        if (result.includes('mock-key') || result.includes('bluetooth')) {
+          this.executeAuthBind(result)
+        } else {
+          this.showPageFeedback({
+            tone: 'warn',
+            title: '无效二维码',
+            detail: '请扫描随车附带的专属绑定二维码。'
+          })
+        }
+      },
+      fail: () => {
+        // scan cancelled or failed
+      }
+    })
+  },
+
+  executeAuthBind(qrContent) {
+    wx.showLoading({ title: '正在绑定设备...', mask: true })
+    const app = getApp()
+    // 模拟连接与握手流程
+    ble.connectDevice({
+      deviceId: 'mock-catbox-pro',
+      name: '猫哥车盒 Pro'
+    }).then(() => {
+      // 成功连接后，下发 auth.bind 获取主钥匙 Token
+      return ble.sendCommand('auth.bind', { key: qrContent })
+    }).then(() => {
+      // 绑定成功，本地生成主钥匙
+      app.addKey({
+        type: 'BLE',
+        name: '我的主钥匙 (手机)',
+        owner: '主车主',
+        status: '已激活'
+      })
+      wx.hideLoading()
+      this.refreshPageState()
+      this.showPageFeedback({
+        tone: 'success',
+        title: '设备绑定成功',
+        detail: '主钥匙已生成，现在可以控制车辆了。'
+      })
+    }).catch((err) => {
+      wx.hideLoading()
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '绑定失败',
+        detail: err.message || '连接设备超时或校验失败，请重试。'
+      })
+    })
+  },
+
   handleAction(event) {
     const { title } = event.currentTarget.dataset
 

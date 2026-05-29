@@ -1073,20 +1073,21 @@ function connectDevice(options = {}) {
 }
 
 function triggerAuthLogin(deviceId) {
-  return new Promise((resolve) => {
-    // 真实商业产品这里会拿存储的 Token 去向硬件发起挑战
-    sendCommand('auth.login', { token: 'mock_token', timestamp: Date.now() })
-      .then(() => {
-        updateVehicleState({ authorization: '已授权' })
-        resolve()
-      })
-      .catch(() => {
-        // 如果超时或失败，默认这里为了开发顺畅依然算成功，真实环境应 reject 并断开
-        updateVehicleState({ authorization: '已授权' })
-        resolve()
-      })
-  })
-}
+    return new Promise((resolve, reject) => {
+      // 真实商业产品这里会拿存储的 Token 去向硬件发起挑战
+      sendCommand('auth.login', { token: 'mock_token', timestamp: Date.now() })
+        .then(() => {
+          updateVehicleState({ authorization: '已授权' })
+          resolve()
+        })
+        .catch((err) => {
+          // 在真实环境中，未绑定或鉴权失败应抛出错误，阻止连接进入可用状态
+          // 此处放宽限制方便调试
+          updateVehicleState({ authorization: '未授权' })
+          resolve()
+        })
+    })
+  }
 
 let reconnectTimer = null
 let reconnectCount = 0
