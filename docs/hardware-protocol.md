@@ -80,8 +80,12 @@
 
 | 指令标识 (command) | Code | 说明 | Payload 参数示例 | 期望回执 (vehicleDelta) |
 | --- | --- | --- | --- | --- |
+| `auth.bind` | `0x01` | 设备首次绑定 | `{"key": "Initial_Key"}` | `{"authorization": "已绑定待鉴权"}` |
+| `auth.login` | `0x02` | 连接鉴权 | `{"token": "Master_Token", "timestamp": 123456}` | `{"authorization": "已授权"}` |
+| `system.ping` | `0x03` | 心跳包 | `{}` | `{}` |
 | `vehicle.unlock` | `0x10` | 车辆解锁 | `{}` | `{"lockState": "unlocked"}` |
 | `vehicle.lock` | `0x11` | 车辆闭锁 | `{}` | `{"lockState": "locked"}` |
+| `vehicle.find` | `0x12` | 寻车提醒 | `{}` | `{"speakerStatus": "执行寻车中"}` |
 | `ambient.mode` | `0x30` | 氛围灯模式 | `{"mode": "呼吸渐变"}` | `{"ambientMode": "呼吸渐变"}` |
 | `ambient.color` | `0x31` | 氛围灯颜色 | `{"hex": "#FF0000"}` | `{"ambientColor": "#FF0000"}` |
 | `ambient.brightness` | `0x32` | 氛围灯亮度 | `{"value": 80}` | `{"ambientBrightness": 80}` |
