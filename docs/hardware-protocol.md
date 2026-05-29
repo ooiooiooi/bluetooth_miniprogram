@@ -78,20 +78,20 @@
 
 ### 2.3 核心车控功能指令表
 
-| 指令标识 (command) | Code | 说明 | Payload 参数示例 | 期望回执 (vehicleDelta) |
-| --- | --- | --- | --- | --- |
-| `auth.bind` | `0x01` | 设备首次绑定 | `{"key": "Initial_Key"}` | `{"authorization": "已绑定待鉴权"}` |
-| `auth.login` | `0x02` | 连接鉴权 | `{"token": "Master_Token", "timestamp": 123456}` | `{"authorization": "已授权"}` |
-| `system.ping` | `0x03` | 心跳包 | `{}` | `{}` |
-| `vehicle.unlock` | `0x10` | 车辆解锁 | `{}` | `{"lockState": "unlocked"}` |
-| `vehicle.lock` | `0x11` | 车辆闭锁 | `{}` | `{"lockState": "locked"}` |
-| `vehicle.find` | `0x12` | 寻车提醒 | `{}` | `{"speakerStatus": "执行寻车中"}` |
-| `ambient.mode` | `0x30` | 氛围灯模式 | `{"mode": "呼吸渐变"}` | `{"ambientMode": "呼吸渐变"}` |
-| `ambient.color` | `0x31` | 氛围灯颜色 | `{"hex": "#FF0000"}` | `{"ambientColor": "#FF0000"}` |
-| `ambient.brightness` | `0x32` | 氛围灯亮度 | `{"value": 80}` | `{"ambientBrightness": 80}` |
-| `ambient.linkage` | `0x35` | 氛围灯智能联动 | `{"rule": "speed", "enabled": true, ...}` | `{"ambientLinkage": {...}}` |
-| `speaker.play` | `0x40` | 对外喊话 | `{"text": "让一让"}` | `{"speakerStatus": "playing"}` |
-| `voice.rule` | `0x45` | 车内播报规则 | `{"rule": "doorOpen", "state": true}` | `{"voiceRules": {"doorOpen": true}}` |
+| 指令标识 (command) | Code | 说明 | Payload 参数示例 | 期望回执 (vehicleDelta) | 注意事项与执行约束 |
+| --- | --- | --- | --- | --- | --- |
+| `auth.bind` | `0x01` | 设备首次绑定 | `{"key": "Initial_Key"}` | `{"authorization": "已绑定待鉴权"}` | 仅在设备处于出厂广播状态且未被绑定时下发有效，绑定成功后设备将拒绝其他 bind 请求。 |
+| `auth.login` | `0x02` | 连接鉴权 | `{"token": "Master_Token", "timestamp": 123456}` | `{"authorization": "已授权"}` | 蓝牙建立连接后的首条必发指令，若 3 秒内未收到或鉴权失败，硬件需主动断开连接。防重放时间戳必须大于上次成功登录的值。 |
+| `system.ping` | `0x03` | 心跳包 | `{}` | `{}` | 每 5 秒下发一次，用于保持蓝牙连接活跃及获取实时电量、信号强度等底层状态，失败可触发重连机制。 |
+| `vehicle.unlock` | `0x10` | 车辆解锁 | `{}` | `{"lockState": "unlocked"}` | 涉及核心安全，必须鉴权通过后才可执行，锁车状态下应优先响应。 |
+| `vehicle.lock` | `0x11` | 车辆闭锁 | `{}` | `{"lockState": "locked"}` | 若车辆正处于其他耗电业务（如外放喊话），应优先切断相关业务再闭锁。 |
+| `vehicle.find` | `0x12` | 寻车提醒 | `{}` | `{"speakerStatus": "执行寻车中"}` | 硬件需联动车灯双闪及喇叭短鸣 3 次，结束后自动恢复空闲状态，无须再下发停止指令。 |
+| `ambient.mode` | `0x30` | 氛围灯模式 | `{"mode": "呼吸渐变"}` | `{"ambientMode": "呼吸渐变"}` | 仅当氛围灯开关为 `ON` 时执行，若处于 `OFF`，硬件可自动点亮或拒绝执行（视整车策略而定）。 |
+| `ambient.color` | `0x31` | 氛围灯颜色 | `{"hex": "#FF0000"}` | `{"ambientColor": "#FF0000"}` | 极高频指令。用户在调色板滑动时产生大量指令，硬件必须实现**指令队列覆盖**（丢弃积压，只取最新）防止 I2C/PWM 堵塞。 |
+| `ambient.brightness` | `0x32` | 氛围灯亮度 | `{"value": 80}` | `{"ambientBrightness": 80}` | 亮度范围 `10-100`，不建议降至 0（0应使用开关指令控制），同属高频指令，需注意防洪泛。 |
+| `ambient.linkage` | `0x35` | 氛围灯智能联动 | `{"rule": "speed", "enabled": true, ...}` | `{"ambientLinkage": {...}}` | 启用联动时，硬件需自行根据车速、车门状态等传感器数据覆写氛围灯逻辑，此时手动下发的颜色指令优先级可被暂时降级。 |
+| `speaker.play` | `0x40` | 对外喊话 | `{"text": "让一让"}` | `{"speakerStatus": "playing"}` | 涉及音频模块供电，建议下发前检查电量。执行时若被其他更高优先级音频（如锁车提示音）打断，需回传中断状态。 |
+| `voice.rule` | `0x45` | 车内播报规则 | `{"rule": "doorOpen", "state": true}` | `{"voiceRules": {"doorOpen": true}}` | 控制车内语音模块的触发逻辑，断电后需持久化保存在硬件 Flash/EEPROM 中。 |
 
 ### 2.4 数据下发与断点续传流程 (大体积数据)
 针对下发自定义音效文件（音频数据）或硬件 OTA 升级：
