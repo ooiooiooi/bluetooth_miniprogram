@@ -126,7 +126,7 @@ function buildDefaultProtocolCenter() {
   return {
     protocolVersion: 'v1',
     frameMode: 'json',
-    mockEnabled: true,
+    mockEnabled: false,
     autoReconnect: true,
     serviceId: '0000FFE0-0000-1000-8000-00805F9B34FB',
     writeCharacteristicId: '0000FFE1-0000-1000-8000-00805F9B34FB',
@@ -321,6 +321,14 @@ App({
     
     ble.setBleConfig(this.globalData.protocolCenter)
     console.log('BluetoothMini miniapp launched')
+  },
+
+  onError(err) {
+    console.error('【全局异常捕获】', err)
+    wx.reportEvent && wx.reportEvent('app_error', {
+      error_msg: String(err),
+      time: Date.now()
+    })
   },
 
   loadAppState() {
