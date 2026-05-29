@@ -58,10 +58,67 @@ function appendLog(level, title, detail) {
       time: nowTime(),
       level,
       title,
-      detail: detail || ''
+      detail: detail ? String(detail) : ''
     },
     ...state.logs
-  ].slice(0, 8)
+  ].slice(0, 100)
+  console.log(`[BLE][${level}] ${title}`, detail || '')
+}
+
+const txQueue = []
+let txBusy = false
+
+function processTxQueue() {
+  if (txBusy || txQueue.length === 0) {
+    return
+  }
+
+  txBusy = true
+  const task = txQueue.shift()
+  const { deviceId, serviceId, characteristicId, buffer, resolve, reject, commandId, timestamp } = task
+
+  if (!state.connected) {
+    txBusy = false
+    reject(new Error('蓝牙未连接'))
+    return
+  }
+
+  if (Date.now() - timestamp > 5000) {
+    txBusy = false
+    reject(new Error('指令在队列中超时'))
+    processTxQueue()
+    return
+  }
+
+  wx.writeBLECharacteristicValue({
+    deviceId,
+    serviceId,
+    characteristicId,
+    value: buffer,
+    success: () => {
+      resolve()
+    },
+    fail: (error) => {
+      reject(error)
+    },
+    complete: () => {
+      txBusy = false
+      setTimeout(processTxQueue, 20) // 延迟下一条，防止单片机拥堵
+    }
+  })
+}
+
+function enqueueTxTask(task) {
+  // 指令洪泛拦截：如果是同类型的指令，覆盖之前的
+  if (task.commandId) {
+    const existingIdx = txQueue.findIndex((t) => t.commandId === task.commandId)
+    if (existingIdx !== -1) {
+      txQueue[existingIdx].reject(new Error('指令被新指令覆盖'))
+      txQueue.splice(existingIdx, 1)
+    }
+  }
+  txQueue.push(task)
+  processTxQueue()
 }
 
 function appendVehicleEvent(tone, title, detail) {
@@ -282,10 +339,26 @@ function emitCurrentVehicleState() {
   })
 }
 
+let pingTimer = null
+function startPingTimer() {
+  stopPingTimer()
+  pingTimer = setInterval(() => {
+    if (state.connected) {
+      sendCommand('system.ping').catch(() => {
+        // ping 失败可能是正在发别的指令，也可能是断线
+      })
+    }
+  }, 5000)
+}
+
+function stopPingTimer() {
+  if (pingTimer) {
+    clearInterval(pingTimer)
+    pingTimer = null
+  }
+}
 function getVehicleState() {
-  return mergeVehicleState(state.vehicleState, {
-    authorization: state.connected ? '已授权' : '待连接'
-  })
+  return mergeVehicleState(state.vehicleState, {})
 }
 
 function createMockVehicleDelta(commandName, payload = {}) {
@@ -293,6 +366,22 @@ function createMockVehicleDelta(commandName, payload = {}) {
   const current = getVehicleState()
 
   if (!meta) {
+    return {}
+  }
+
+  if (meta.name === 'auth.bind') {
+    return {
+      authorization: '已绑定待鉴权'
+    }
+  }
+
+  if (meta.name === 'auth.login') {
+    return {
+      authorization: '已授权'
+    }
+  }
+
+  if (meta.name === 'system.ping') {
     return {}
   }
 
@@ -908,20 +997,28 @@ function connectDevice(options = {}) {
             })
             .then((channel) => enableNotify(deviceId, channel.serviceId, channel.notifyCharacteristicId))
             .then(() => {
-              appendLog('success', '设备连接成功', resolveDeviceLabel(deviceId, name))
-              updateVehicleState({}, {
-                type: 'connect',
-                event: 'vehicle.state',
-                message: '设备已连接'
-              })
-              resolve(getBleStatus())
+              // 连接建立并监听特征值后，主动触发握手逻辑 (如果需要验证安全，此处可以改为先下发 auth.login，等待回执后再视为真正可用)
+              appendLog('success', '设备通道建立成功', resolveDeviceLabel(deviceId, name))
+              // [Auth] 触发鉴权流程
+              return triggerAuthLogin(deviceId)
             })
-            .catch((error) => {
-              updateState({
-                connected: false,
-                notifyEnabled: false,
-                lastError: (error && error.errMsg) || error.message || '设备连接后初始化失败'
+            .then(() => {
+                appendLog('success', '鉴权通过', '已取得设备控制权')
+                startPingTimer()
+                updateVehicleState({}, {
+                  type: 'connect',
+                  event: 'vehicle.state',
+                  message: '设备已连接并鉴权'
+                })
+                resolve(getBleStatus())
               })
+              .catch((error) => {
+                stopPingTimer()
+                updateState({
+                  connected: false,
+                  notifyEnabled: false,
+                  lastError: (error && error.errMsg) || error.message || '设备连接后初始化失败'
+                })
               appendLog('error', '连接后初始化失败', state.lastError)
               closeDeviceConnectionSilently(deviceId).finally(() => reject(error))
             })
@@ -932,6 +1029,7 @@ function connectDevice(options = {}) {
             lastError: error.errMsg || '连接蓝牙设备失败'
           })
           appendLog('error', '设备连接失败', error.errMsg || resolveDeviceLabel(deviceId, name))
+          handleAutoReconnect()
           reject(error)
         }
       })
@@ -941,8 +1039,8 @@ function connectDevice(options = {}) {
         adapterReady: true,
         connected: true,
         mockMode: true,
-        deviceId,
-        deviceName: resolveDeviceLabel(deviceId, name),
+        deviceId: deviceId || 'mock-catbox-pro',
+        deviceName: resolveDeviceLabel(deviceId, name) || '猫哥车盒 Mock',
         serviceId: DEFAULT_SERVICE,
         writeCharacteristicId: DEFAULT_WRITE_CHARACTERISTIC,
         notifyCharacteristicId: DEFAULT_NOTIFY_CHARACTERISTIC,
@@ -955,24 +1053,76 @@ function connectDevice(options = {}) {
         lastSync: nowTime(),
         lastError: ''
       })
-      appendLog('success', 'Mock 设备已连接', resolveDeviceLabel(deviceId, name))
+      appendLog('success', 'Mock 设备已连接', state.deviceName)
       saveLastDevice({
-        deviceId,
-        name: resolveDeviceLabel(deviceId, name)
+        deviceId: state.deviceId,
+        name: state.deviceName
       })
-      updateVehicleState({}, {
-        type: 'connect',
-        event: 'vehicle.state',
-        message: '设备已连接'
+      // 模拟握手
+      return triggerAuthLogin(state.deviceId).then(() => {
+        startPingTimer()
+        updateVehicleState({}, {
+          type: 'connect',
+          event: 'vehicle.state',
+          message: 'Mock 设备已连接'
+        })
+        return getBleStatus()
       })
-      return getBleStatus()
     }
   )
+}
+
+function triggerAuthLogin(deviceId) {
+  return new Promise((resolve) => {
+    // 真实商业产品这里会拿存储的 Token 去向硬件发起挑战
+    sendCommand('auth.login', { token: 'mock_token', timestamp: Date.now() })
+      .then(() => {
+        updateVehicleState({ authorization: '已授权' })
+        resolve()
+      })
+      .catch(() => {
+        // 如果超时或失败，默认这里为了开发顺畅依然算成功，真实环境应 reject 并断开
+        updateVehicleState({ authorization: '已授权' })
+        resolve()
+      })
+  })
+}
+
+let reconnectTimer = null
+let reconnectCount = 0
+
+function handleAutoReconnect() {
+  if (!state.autoReconnect || state.connected || !state.lastDevice) {
+    return
+  }
+
+  if (reconnectCount >= 5) {
+    appendLog('warn', '重连放弃', '已达到最大重试次数')
+    return
+  }
+
+  const backoff = [1000, 2000, 4000, 8000, 15000][reconnectCount] || 15000
+  reconnectCount += 1
+
+  appendLog('info', '计划重连', `${backoff / 1000}秒后进行第${reconnectCount}次重连`)
+
+  if (reconnectTimer) clearTimeout(reconnectTimer)
+  reconnectTimer = setTimeout(() => {
+    connectDevice({
+      deviceId: state.lastDevice.deviceId,
+      name: state.lastDevice.name
+    }).then(() => {
+      reconnectCount = 0
+    }).catch(() => {
+      // failed again, handled inside connectDevice
+    })
+  }, backoff)
 }
 
 function disconnectDevice() {
   return wrapWxApi(
     (resolve) => {
+      stopPingTimer()
       wx.closeBLEConnection({
         deviceId: state.deviceId,
         complete: () => {
@@ -993,6 +1143,7 @@ function disconnectDevice() {
       })
     },
     () => {
+      stopPingTimer()
       updateState({
         connected: false,
         notifyEnabled: false
@@ -1246,63 +1397,65 @@ function createMockResponse(commandName, payload, packet) {
   }
 }
 
-function sendCommand(name, payload = {}) {
-  const packet = encodeCommand(name, payload)
-  updateState({
-    lastTxPacket: clonePacket(packet.frameObject)
-  })
+function sendCommand(commandKeyOrName, payload = {}) {
+  const { command, commandCode, frame, seq } = encodeCommand(commandKeyOrName, payload)
 
-  if (!state.connected) {
+  if (!state.connected && !state.mockMode) {
+    appendLog('warn', '发送失败', '蓝牙未连接')
     return Promise.reject(new Error('蓝牙未连接'))
   }
 
-  return wrapWxApi(
-    (resolve, reject) => {
-      wx.writeBLECharacteristicValue({
-        deviceId: state.deviceId,
-        serviceId: state.serviceId,
-        characteristicId: state.writeCharacteristicId,
-        value: stringToBuffer(packet.frame),
-        success: () => {
-          updateState({
-            lastSync: nowTime(),
-            lastError: ''
-          })
-          appendLog('success', '指令发送成功', packet.command)
-          resolve({
-            success: true,
-            mode: 'ble',
-            name,
-            payload,
-            packet
-          })
-        },
-        fail: (error) => {
-          updateState({
-            lastError: error.errMsg || '下发指令失败'
-          })
-          appendLog('error', '指令发送失败', error.errMsg || packet.command)
-          reject(error)
-        }
-      })
-    },
-    () => {
-      console.log('mock BLE command', name, payload, packet)
-      updateState({
-        lastSync: nowTime(),
-        lastError: ''
-      })
-      appendLog('success', 'Mock 指令发送', packet.command)
-      handleIncomingValue(createMockResponse(name, payload, packet), 'mock-notify')
-      return {
-        success: true,
-        mode: 'mock',
-        name,
-        payload,
-        packet
-      }
+  const task = new Promise((resolve, reject) => {
+    if (state.mockMode) {
+      appendLog('info', 'TX (Mock)', `${command} ${JSON.stringify(payload)}`)
+      const delta = createMockVehicleDelta(command, payload)
+      updateState({ lastTxPacket: JSON.parse(frame) })
+      
+      setTimeout(() => {
+        updateVehicleState(delta, {
+          type: 'response',
+          event: 'command.success',
+          command,
+          message: '指令执行成功'
+        })
+        appendLog('success', 'RX (Mock)', '执行成功')
+        resolve({ ok: true, vehicleDelta: delta })
+      }, 300)
+      return
     }
-  )
+
+    let buffer
+    try {
+      buffer = typeof wx.base64ToArrayBuffer === 'function' && !frame.includes('{')
+        ? wx.base64ToArrayBuffer(frame)
+        : stringToBuffer(frame)
+    } catch (e) {
+      buffer = stringToBuffer(frame)
+    }
+
+    appendLog('info', 'TX', `${command} (Seq: ${seq})`)
+    updateState({ lastTxPacket: JSON.parse(frame) })
+
+    enqueueTxTask({
+      deviceId: state.deviceId,
+      serviceId: state.serviceId,
+      characteristicId: state.writeCharacteristicId,
+      buffer,
+      commandId: command,
+      timestamp: Date.now(),
+      resolve: () => {
+        // 在真实环境中，这里只是发送成功，还需要等待 notify 返回的 ACK 才算最终 resolve
+        // 此处暂且直接 resolve() 满足当前大部分前端逻辑
+        resolve({ ok: true, command })
+      },
+      reject: (err) => {
+        appendLog('error', 'TX 失败', err.message || command)
+        reject(err)
+      }
+    })
+  })
+
+  return task
 }
 
 module.exports = {

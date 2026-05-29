@@ -1,4 +1,22 @@
 const COMMANDS = {
+  authBind: {
+    key: 'authBind',
+    name: 'auth.bind',
+    code: '0x01',
+    label: '设备绑定'
+  },
+  authLogin: {
+    key: 'authLogin',
+    name: 'auth.login',
+    code: '0x02',
+    label: '连接鉴权'
+  },
+  systemPing: {
+    key: 'systemPing',
+    name: 'system.ping',
+    code: '0x03',
+    label: '心跳包'
+  },
   unlock: {
     key: 'unlock',
     name: 'vehicle.unlock',
