@@ -17,24 +17,6 @@ const COMMANDS = {
     code: '0x12',
     label: '寻车'
   },
-  trunk: {
-    key: 'trunk',
-    name: 'vehicle.trunk',
-    code: '0x13',
-    label: '尾箱'
-  },
-  climate: {
-    key: 'climate',
-    name: 'climate.switch',
-    code: '0x20',
-    label: '空调开关'
-  },
-  climateTemperature: {
-    key: 'climateTemperature',
-    name: 'climate.temperature',
-    code: '0x21',
-    label: '空调温度'
-  },
   ambientMode: {
     key: 'ambientMode',
     name: 'ambient.mode',

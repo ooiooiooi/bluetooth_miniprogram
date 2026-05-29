@@ -16,10 +16,6 @@ function nextSequence() {
 function getDefaultVehicleState() {
   return {
     lockState: 'locked',
-    trunkOpen: false,
-    climateOn: true,
-    targetTemp: 23,
-    cabinTemp: 24,
     ambientOn: true,
     ambientMode: '呼吸渐变',
     ambientColor: '冰蓝',

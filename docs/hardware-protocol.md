@@ -82,9 +82,6 @@
 | --- | --- | --- | --- | --- |
 | `vehicle.unlock` | `0x10` | 车辆解锁 | `{}` | `{"lockState": "unlocked"}` |
 | `vehicle.lock` | `0x11` | 车辆闭锁 | `{}` | `{"lockState": "locked"}` |
-| `vehicle.trunk` | `0x13` | 开启尾箱 | `{}` | `{"trunkOpen": true}` |
-| `climate.switch` | `0x20` | 空调开关 | `{"state": true}` | `{"climateOn": true}` |
-| `climate.temperature`| `0x21` | 空调温度设定 | `{"temp": 24.5}` | `{"targetTemp": 24.5}` |
 | `ambient.mode` | `0x30` | 氛围灯模式 | `{"mode": "呼吸渐变"}` | `{"ambientMode": "呼吸渐变"}` |
 | `ambient.color` | `0x31` | 氛围灯颜色 | `{"hex": "#FF0000"}` | `{"ambientColor": "#FF0000"}` |
 | `ambient.brightness` | `0x32` | 氛围灯亮度 | `{"value": 80}` | `{"ambientBrightness": 80}` |
