@@ -1,4 +1,10 @@
-const { lightModes, defaultSmartLinkage, clone } = require('../../utils/mock')
+const {
+  lightModes,
+  defaultSmartLinkage,
+  clone,
+  normalizeAmbientColorHex,
+  normalizeSmartLinkage: normalizeSmartLinkageDefaults
+} = require('../../utils/defaults')
 const ble = require('../../utils/ble')
 
 const AMBIENT_COLOR_OPTIONS = [
@@ -199,12 +205,44 @@ function normalizeFeedback(feedback = {}) {
 }
 
 function normalizeSmartLinkage(input = {}) {
-  const base = clone(defaultSmartLinkage)
-  return {
-    welcome: Object.assign({}, base.welcome, input.welcome || {}),
-    turnSignal: Object.assign({}, base.turnSignal, input.turnSignal || {}),
-    brakeAlert: Object.assign({}, base.brakeAlert, input.brakeAlert || {}),
-    speedAdaptive: Object.assign({}, base.speedAdaptive, input.speedAdaptive || {})
+  return normalizeSmartLinkageDefaults(input)
+}
+
+function buildLinkageCommandPayloads(input = {}) {
+  const linkage = normalizeSmartLinkage(input)
+  return [
+    {
+      rule: 'welcome',
+      enabled: linkage.welcome.enabled,
+      color: linkage.welcome.color
+    },
+    {
+      rule: 'turnSignal',
+      enabled: linkage.turnSignal.enabled,
+      leftColor: linkage.turnSignal.leftColor,
+      rightColor: linkage.turnSignal.rightColor
+    },
+    {
+      rule: 'brakeAlert',
+      enabled: linkage.brakeAlert.enabled,
+      color: linkage.brakeAlert.color
+    },
+    {
+      rule: 'speedAdaptive',
+      enabled: linkage.speedAdaptive.enabled,
+      lowSpeed: linkage.speedAdaptive.lowSpeed,
+      highSpeed: linkage.speedAdaptive.highSpeed,
+      lowColor: linkage.speedAdaptive.lowColor,
+      highColor: linkage.speedAdaptive.highColor,
+      highBrightness: linkage.speedAdaptive.highBrightness
+    }
+  ]
+}
+
+async function sendLinkageConfig(smartLinkage) {
+  const payloads = buildLinkageCommandPayloads(smartLinkage)
+  for (const ambientLinkage of payloads) {
+    await ble.sendCommand('ambientLinkage', { ambientLinkage })
   }
 }
 
@@ -448,6 +486,8 @@ Page({
     const customColor = this.data.isAdjustingCustomColor
       ? buildCustomColor(this.data.customColor)
       : savedCustomColor
+    const selectedColorOption = this.findColorOption(selectedColor, customColor)
+    const ambientColorHex = normalizeAmbientColorHex(selectedColor, selectedColorOption.hex)
     const selectedMode = vehicleState.ambientMode || sceneCenter.ambientMode || this.data.selectedMode || '呼吸渐变'
     const brightness = typeof vehicleState.ambientBrightness === 'number'
       ? vehicleState.ambientBrightness
@@ -458,7 +498,7 @@ Page({
       selectedColor,
       selectedColorLabel: this.getColorLabel(selectedColor, customColor),
       colorActionText: getColorActionText(selectedColor, this.data.colorActionText),
-      selectedColorOption: this.findColorOption(selectedColor, customColor),
+      selectedColorOption,
       customColor,
       customColorStyle: this.buildCustomColorStyle(customColor),
       smartLinkage,
@@ -466,7 +506,7 @@ Page({
       linkageOverview: buildLinkageOverview(smartLinkage),
       linkageCards: buildLinkageCards(smartLinkage),
       'ambient.mode': selectedMode,
-      'ambient.color': selectedColor,
+      'ambient.color': ambientColorHex,
       'ambient.brightness': brightness,
       'ambient.enabled': typeof vehicleState.ambientOn === 'boolean'
         ? vehicleState.ambientOn
@@ -712,7 +752,7 @@ Page({
     const vehicleState = ble.getVehicleState()
     this.applyVehicleState(vehicleState)
     this.setData({
-      'connection.stage': bleStatus.connected ? (bleStatus.mockMode ? '模拟已连接' : '蓝牙已连接') : '蓝牙未连接',
+      'connection.stage': bleStatus.connected ? '蓝牙已连接' : '蓝牙未连接',
       'connection.device': bleStatus.deviceName || '未选择设备',
       'connection.notify': bleStatus.notifyEnabled ? '通知已订阅' : '通知未开启',
       health: ble.getConnectionHealth()
@@ -754,6 +794,31 @@ Page({
     return false
   },
 
+  canSyncAmbientColor() {
+    const bleStatus = ble.getBleStatus()
+    if (!bleStatus.connected || !ble.isAuthorized()) {
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
+      return false
+    }
+    return true
+  },
+
+  deferSyncWhenUnavailable(options = {}) {
+    if (ble.getBleStatus().connected && ble.isAuthorized()) {
+      return false
+    }
+
+    this.setData({ pendingSync: true, autoSyncTriggered: false })
+    this.showPageFeedback({
+      tone: 'info',
+      title: options.title || '配置已保存',
+      detail: ble.getBleStatus().connected
+        ? (options.unauthorizedDetail || '设备已连接但尚未完成安全校验，当前配置已保存在本地，鉴权完成后会继续同步。')
+        : (options.offlineDetail || '当前未连接设备，配置已保存在本地。')
+    })
+    return true
+  },
+
   openDeviceManager() {
     if (wx.switchTab) {
       wx.switchTab({ url: '/pages/home/index' })
@@ -786,14 +851,14 @@ Page({
     try {
       await this.withActionBusy(async () => {
         await ble.sendCommand('ambientSwitch', { enabled })
-        await ble.sendCommand('ambientColor', { color })
+        await ble.sendCommand('ambientColor', { hex: color })
         await ble.sendCommand('ambientMode', {
           mode,
           color,
           brightness
         })
         await ble.sendCommand('ambientBrightness', { brightness })
-        await ble.sendCommand('ambientLinkage', { smartLinkage })
+        await sendLinkageConfig(smartLinkage)
       })
       this.setData({ pendingSync: false })
       if (silent) {
@@ -857,6 +922,7 @@ Page({
     }
     const { mode } = event.currentTarget.dataset
     const app = getApp()
+    const previousMode = this.data.ambient.mode
     this.setData({
       selectedMode: mode,
       'ambient.mode': mode
@@ -872,19 +938,29 @@ Page({
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('ambientMode', {
-        mode,
-        color: this.data.ambient.color,
-        brightness: this.data.ambient.brightness
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('ambientMode', {
+          mode,
+          color: this.data.ambient.color,
+          brightness: this.data.ambient.brightness
+        })
+        this.showPageFeedback({
+          tone: 'success',
+          title: '灯效模式已切换',
+          detail: '首页与场景页会同步更新当前灯效状态。'
+        })
+        this.setData({ pendingSync: false })
       })
+    } catch (error) {
+      app.updateSceneCenter({ ambientMode: previousMode })
+      this.setData({ selectedMode: previousMode, 'ambient.mode': previousMode })
       this.showPageFeedback({
-        tone: 'success',
-        title: '灯效模式已切换',
-        detail: '首页与场景页会同步更新当前灯效状态。'
+        tone: 'warn',
+        title: '灯效模式切换失败',
+        detail: error.message || '设备未确认新的灯效模式，页面已恢复。'
       })
-      this.setData({ pendingSync: false })
-    })
+    }
     this.refreshPageState()
   },
 
@@ -892,43 +968,44 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    const { color } = event.currentTarget.dataset
+    const { color, name } = event.currentTarget.dataset
     const previousColor = this.data.selectedColor
     const app = getApp()
+
+    // Determine the logical name to store and display
+    const logicalName = name || color
+
     this.setData({
-      selectedColor: color,
+      selectedColor: logicalName,
       selectedColorLabel: this.getColorLabel(color),
       colorActionText: '已选择颜色',
-      selectedColorOption: this.findColorOption(color),
+      selectedColorOption: this.findColorOption(logicalName),
       'ambient.color': color
     })
-    app.updateSceneCenter({ selectedColor: color })
-    if (!this.ensureAuthorized()) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '氛围灯颜色已保存',
-        detail: `${color} 已保存在本地，连接后可继续同步。`
-      })
+    app.updateSceneCenter({ selectedColor: logicalName, customAmbientColor: buildCustomColor({ hex: color }) })
+    if (!this.canSyncAmbientColor()) {
       return
     }
 
     await this.withActionBusy(async () => {
-      await ble.sendCommand('ambientColor', { color })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '氛围灯颜色已更新',
-        detail: `${color} 已写入当前氛围灯颜色。`
-      })
+      await ble.sendCommand('ambientColor', { hex: color })
       this.setData({ pendingSync: false })
     }).catch(() => {
+      const previousColorHex = normalizeAmbientColorHex(
+        previousColor,
+        this.findColorOption(previousColor).hex
+      )
       this.setData({
         selectedColor: previousColor,
         selectedColorLabel: this.getColorLabel(previousColor),
         selectedColorOption: this.findColorOption(previousColor),
-        'ambient.color': previousColor
+        'ambient.color': previousColorHex
       })
       app.updateSceneCenter({ selectedColor: previousColor })
+      wx.showToast({
+        title: '颜色更新失败',
+        icon: 'none'
+      })
     })
     this.refreshPageState()
   },
@@ -954,19 +1031,13 @@ Page({
       customAmbientColor: customColor
     })
 
-    if (!this.ensureAuthorized()) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '自定义颜色已保存',
-        detail: `${customColor.hex} 已保存在本地，可继续在调色板中微调。`
-      })
+    if (!this.canSyncAmbientColor()) {
       return
     }
 
     await this.withActionBusy(async () => {
       await ble.sendCommand('ambientColor', {
-        color: customColor.hex,
+        hex: customColor.hex,
         colorType: 'custom',
         rgb: {
           red: customColor.red,
@@ -974,12 +1045,12 @@ Page({
           blue: customColor.blue
         }
       })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '自定义颜色已写入',
-        detail: `${customColor.hex} 已写入当前氛围灯状态。`
-      })
       this.setData({ pendingSync: false })
+    }).catch(() => {
+      wx.showToast({
+        title: '颜色写入失败',
+        icon: 'none'
+      })
     })
     this.refreshPageState()
   },
@@ -1325,6 +1396,7 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
+    const previousBrightness = this.data.brightnessPreview
     const brightness = Math.min(100, Math.max(10, Number(nextBrightness) || this.data.ambient.brightness))
     this.setData({
       brightnessPreview: brightness
@@ -1341,15 +1413,25 @@ Page({
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('ambientBrightness', { brightness })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '氛围灯亮度已更新',
-        detail: `${brightness}% 已写入当前氛围灯亮度。`
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('ambientBrightness', { brightness })
+        this.showPageFeedback({
+          tone: 'success',
+          title: '氛围灯亮度已更新',
+          detail: `${brightness}% 已写入当前氛围灯亮度。`
+        })
+        this.setData({ pendingSync: false })
       })
-      this.setData({ pendingSync: false })
-    })
+    } catch (error) {
+      getApp().updateSceneCenter({ ambientBrightness: previousBrightness })
+      this.setData({ brightnessPreview: previousBrightness })
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '亮度更新失败',
+        detail: error.message || '设备未确认亮度变更，页面已恢复。'
+      })
+    }
     this.refreshPageState()
   },
 
@@ -1375,17 +1457,27 @@ Page({
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('ambientSwitch', {
-        enabled: nextEnabled
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('ambientSwitch', {
+          enabled: nextEnabled
+        })
+        this.showPageFeedback({
+          tone: 'success',
+          title: nextEnabled ? '氛围灯已开启' : '氛围灯已关闭',
+          detail: '颜色、亮度和模式配置会继续保留。'
+        })
+        this.setData({ pendingSync: false })
       })
+    } catch (error) {
+      app.updateSceneCenter({ ambientEnabled: !nextEnabled })
+      this.setData({ 'ambient.enabled': !nextEnabled })
       this.showPageFeedback({
-        tone: 'success',
-        title: nextEnabled ? '氛围灯已开启' : '氛围灯已关闭',
-        detail: '颜色、亮度和模式配置会继续保留。'
+        tone: 'warn',
+        title: '氛围灯开关失败',
+        detail: error.message || '设备未确认电源状态，页面已恢复。'
       })
-      this.setData({ pendingSync: false })
-    })
+    }
     this.refreshPageState()
   },
 
@@ -1393,8 +1485,10 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
+    const previousSmartLinkage = normalizeSmartLinkage(this.data.smartLinkage)
     const smartLinkage = normalizeSmartLinkage(nextSmartLinkage)
-    getApp().updateSceneCenter({ smartLinkage })
+    const app = getApp()
+    app.updateSceneCenter({ smartLinkage })
     this.setData({
       smartLinkage,
       linkageOverview: buildLinkageOverview(smartLinkage),
@@ -1402,25 +1496,38 @@ Page({
       linkageCards: buildLinkageCards(smartLinkage)
     })
 
-    if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: feedbackOptions.offlineTitle || '联动配置已保存',
-        detail: feedbackOptions.offlineDetail || '当前未连接设备，配置已保存在本地。'
-      })
+    if (this.deferSyncWhenUnavailable({
+      title: feedbackOptions.offlineTitle || '联动配置已保存',
+      offlineDetail: feedbackOptions.offlineDetail || '当前未连接设备，配置已保存在本地。',
+      unauthorizedDetail: feedbackOptions.unauthorizedDetail || '设备已连接但尚未完成安全校验，当前联动配置已保存在本地，鉴权完成后会继续同步。'
+    })) {
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('ambientLinkage', { smartLinkage })
-      this.showPageFeedback({
-        tone: 'success',
-        title: feedbackOptions.title || '智能联动已同步',
-        detail: feedbackOptions.detail || '联动规则已下发到设备配置。'
+    try {
+      await this.withActionBusy(async () => {
+        await sendLinkageConfig(smartLinkage)
+        this.showPageFeedback({
+          tone: 'success',
+          title: feedbackOptions.title || '智能联动已同步',
+          detail: feedbackOptions.detail || '联动规则已下发到设备配置。'
+        })
+        this.setData({ pendingSync: false })
       })
-      this.setData({ pendingSync: false })
-    })
+    } catch (error) {
+      app.updateSceneCenter({ smartLinkage: previousSmartLinkage })
+      this.setData({
+        smartLinkage: previousSmartLinkage,
+        linkageOverview: buildLinkageOverview(previousSmartLinkage),
+        linkageSummary: buildLinkageSummary(previousSmartLinkage),
+        linkageCards: buildLinkageCards(previousSmartLinkage)
+      })
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '智能联动同步失败',
+        detail: error.message || '设备未确认联动配置，页面已恢复。'
+      })
+    }
     this.refreshPageState()
   },
 

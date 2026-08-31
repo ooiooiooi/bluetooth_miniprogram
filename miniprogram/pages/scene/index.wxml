@@ -6,13 +6,10 @@
       <text class="feedback-banner__title">{{feedback.title}}</text>
       <text class="feedback-banner__detail">{{feedback.detail}}</text>
     </view>
-    <text class="feedback-banner__tag">{{feedback.tag}}</text>
   </view>
 
   <view class="scene-hero panel page-hero">
-    <text class="page-hero__eyebrow">Light Module</text>
     <text class="page-hero__title">氛围灯</text>
-    <text class="page-hero__desc">管理灯光颜色、模式亮度与联动配置。</text>
 
     <view class="page-hero__status">
       <view class="badge {{connection.stage === '蓝牙未连接' ? 'badge--warn' : ''}}">{{connection.stage}}</view>
@@ -66,44 +63,38 @@
     </view>
   </view>
 
-  <view class="custom-color-panel panel">
-    <view class="custom-color-trigger" bindtap="openColorPicker">
-      <view class="custom-color-trigger__preview" style="{{customColorStyle}}"></view>
-      <view class="custom-color-trigger__copy">
-        <text class="scene-item__tag">自定义颜色</text>
-        <text class="custom-color-trigger__title">自定义调色板</text>
-        <text class="custom-color-trigger__hex">{{customColor.hex}}</text>
-        <text class="custom-color-trigger__tip">打开调色板后可直接拖拽选色并实时预览</text>
-      </view>
-      <view class="custom-color-trigger__action">编辑</view>
-    </view>
-  </view>
-
-
   <view class="color-card panel {{ambient.enabled ? 'color-card--active' : ''}}">
 
     <view class="section-title">
       <text>颜色选择</text>
-      <text>当前 {{ambient.color}}</text>
     </view>
 
     <view class="color-palette">
       <block wx:for="{{ambientColors}}" wx:key="name">
         <view
-          class="color-swatch {{selectedColor === item.name ? 'color-swatch--active' : ''}}"
-          data-color="{{item.name}}"
+          class="color-swatch {{selectedColor === item.name || selectedColor === item.hex ? 'color-swatch--active' : ''}}"
+          data-color="{{item.hex}}"
+          data-name="{{item.name}}"
           bindtap="selectColor"
         >
           <view class="color-swatch__head">
             <view class="color-swatch__dot" style="background: linear-gradient(135deg, {{item.hex}}, rgba(255,255,255,0.92)); box-shadow: 0 0 0 8rpx {{item.glow}};"></view>
-            <text wx:if="{{selectedColor === item.name}}" class="color-swatch__tag">当前</text>
+            <text wx:if="{{selectedColor === item.name || selectedColor === item.hex}}" class="color-swatch__tag">当前</text>
           </view>
           <text class="color-swatch__name">{{item.name}}</text>
-          <text class="color-swatch__desc">{{item.desc}}</text>
         </view>
       </block>
+      <view
+        class="color-swatch color-swatch--custom {{selectedColor === customColor.hex ? 'color-swatch--active' : ''}}"
+        bindtap="openColorPicker"
+      >
+        <view class="color-swatch__head">
+          <view class="color-swatch__dot" style="{{customColorStyle}}"></view>
+          <text class="color-swatch__tag">编辑</text>
+        </view>
+        <text class="color-swatch__name">自定义</text>
+      </view>
     </view>
-
 
   </view>
 
@@ -129,7 +120,6 @@
     <view class="section-title linkage-card__title">
       <view>
         <text>智能联动</text>
-        <text class="linkage-card__subtitle">独立模式可单独开启，并与当前灯效并行运行</text>
       </view>
       <view class="linkage-count">{{linkageSummary.count}} 项已开启</view>
     </view>
@@ -149,9 +139,7 @@
             <view class="linkage-rule__meta">
               <view class="linkage-rule__accent" style="background: linear-gradient(180deg, {{card.accentColor}}, rgba(255,255,255,0.92));"></view>
               <view>
-                <text class="scene-item__tag">智能联动</text>
                 <text class="linkage-rule__title">{{card.title}}</text>
-                <text class="linkage-rule__desc">{{card.description}}</text>
               </view>
             </view>
             <view
@@ -244,12 +232,11 @@
   </view>
 
   <!-- Color Picker Popup -->
-  <view class="color-picker-mask {{isColorPickerOpen ? 'color-picker-mask--show' : ''}}" bindtap="closeColorPicker" catchtouchmove="noop"></view>
-  <view class="color-picker-popup {{isColorPickerOpen ? 'color-picker-popup--show' : ''}}">
+  <view wx:if="{{isColorPickerOpen}}" class="color-picker-mask color-picker-mask--show" bindtap="closeColorPicker" catchtouchmove="noop"></view>
+  <view wx:if="{{isColorPickerOpen}}" class="color-picker-popup color-picker-popup--show">
     <view class="color-picker-popup__header" catchtouchmove="noop">
       <view class="color-picker-popup__heading">
         <text class="color-picker-popup__title">选择颜色</text>
-        <text class="color-picker-popup__subtitle">拖拽调色板实时预览，确认后同步到当前氛围灯</text>
       </view>
       <view class="color-picker-popup__close" bindtap="closeColorPicker">
         <text>关闭</text>
@@ -285,7 +272,7 @@
             <text>+</text>
           </view>
         </view>
-        <text wx:if="{{!savedColors.length}}" class="color-picker-empty">还没有收藏颜色，拖拽选中后可一键加入色板。</text>
+        <text wx:if="{{!savedColors.length}}" class="color-picker-empty">暂无收藏</text>
       </view>
 
       <view class="color-picker-section">
@@ -331,7 +318,6 @@
       <view class="color-picker-section">
         <view class="color-picker-section__head">
           <text class="color-picker-section__title">HEX</text>
-          <text class="color-picker-section__caption">输入 6 位十六进制色值</text>
         </view>
         <input class="color-picker-hex-input" value="{{tempHexInput}}" bindinput="handleHexInput" bindblur="handleHexBlur" confirm-type="done" maxlength="7"/>
       </view>

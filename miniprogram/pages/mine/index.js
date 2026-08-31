@@ -1,11 +1,15 @@
 const ble = require('../../utils/ble')
+const { normalizeAmbientColorHex, normalizeAmbientMode } = require('../../utils/defaults')
 
 const VOICE_RULE_ITEMS = [
   { key: 'welcome', label: '上车欢迎' },
   { key: 'doorOpen', label: '开门播报' },
   { key: 'doorClose', label: '关门播报' },
   { key: 'unlock', label: '开锁提醒' },
-  { key: 'lock', label: '闭锁提醒' }
+  { key: 'lock', label: '闭锁提醒' },
+  { key: 'turnLeft', label: '左转提示' },
+  { key: 'turnRight', label: '右转提示' },
+  { key: 'reverse', label: '倒车提示' }
 ]
 
 const QUICK_VOICE_SNIPPETS = [
@@ -16,26 +20,21 @@ const QUICK_VOICE_SNIPPETS = [
 ]
 
 const PRESET_SOUND_ITEMS = [
-  { id: 'horn-soft', name: '礼貌提醒', desc: '低强度提示音，适合近距离提醒', keyMap: '方向盘 * 键' },
-  { id: 'find-car', name: '寻车提示', desc: '短促声光提示，方便停车场找车', keyMap: '中控快捷键' },
-  { id: 'warning', name: '安全警示', desc: '高识别度提示音，用于复杂路况', keyMap: '长按喊话键' },
-  { id: 'welcome', name: '迎宾外放', desc: '上车场景提示音，不可修改', keyMap: '自动触发' }
+  { id: 'horn-soft', name: '礼貌提醒', desc: '轻柔短音' },
+  { id: 'find-car', name: '寻车提示', desc: '短促提示' },
+  { id: 'warning', name: '安全警示', desc: '醒目警示' },
+  { id: 'welcome', name: '迎宾外放', desc: '上车欢迎' }
 ]
 
 const CUSTOM_SOUND_SLOTS = [
-  { id: 'custom-1', name: '自定义音效 1', status: '待上传', fileName: '未选择文件', tempFilePath: '' },
-  { id: 'custom-2', name: '自定义音效 2', status: '待上传', fileName: '未选择文件', tempFilePath: '' }
-]
-
-const DRIVING_SOUND_ITEMS = [
-  { key: 'unlock', label: '开锁音效', trigger: '车身开锁信号', enabled: true },
-  { key: 'lock', label: '闭锁音效', trigger: '车身闭锁信号', enabled: true },
-  { key: 'leftTurn', label: '左转提示', trigger: '左转向灯信号', enabled: false },
-  { key: 'rightTurn', label: '右转提示', trigger: '右转向灯信号', enabled: false },
-  { key: 'reverse', label: '倒车提示', trigger: '倒车信号', enabled: true }
+  { id: 'custom-1', name: '自定义音效 1', status: '待选择', fileName: '未选择文件', tempFilePath: '', transferred: false, transferProgress: 0 },
+  { id: 'custom-2', name: '自定义音效 2', status: '待选择', fileName: '未选择文件', tempFilePath: '', transferred: false, transferProgress: 0 }
 ]
 
 const VOICE_CONTENT_LIMIT = 48
+const MAX_CUSTOM_SOUND_FILE_SIZE = 512 * 1024
+const MIN_SOUND_CHUNK_SIZE = 32
+const MAX_SOUND_CHUNK_SIZE = 120
 const DEFAULT_TEMPLATE_SOUND = {
   source: 'preset',
   soundId: 'welcome',
@@ -50,6 +49,22 @@ function normalizeFeedback(feedback = {}) {
     title: feedback.title || '',
     detail: feedback.detail || ''
   }
+}
+
+function cloneData(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
+function utf8ByteLength(value) {
+  let length = 0
+  for (const char of String(value || '')) {
+    const codePoint = char.codePointAt(0)
+    if (codePoint <= 0x7F) length += 1
+    else if (codePoint <= 0x7FF) length += 2
+    else if (codePoint <= 0xFFFF) length += 3
+    else length += 4
+  }
+  return length
 }
 
 function normalizeVoiceTemplates(templates = []) {
@@ -76,7 +91,10 @@ function normalizeVoiceRules(rules = {}) {
     doorClose: true,
     lock: true,
     unlock: true,
-    welcome: true
+    welcome: true,
+    turnLeft: false,
+    turnRight: false,
+    reverse: false
   }, rules || {})
 }
 
@@ -88,11 +106,90 @@ function normalizeSoundBinding(binding = {}) {
   return Object.assign({}, DEFAULT_TEMPLATE_SOUND, binding || {})
 }
 
+function buildSoundBindingFromMeta(sound = {}) {
+  return normalizeSoundBinding({
+    source: sound.source || DEFAULT_TEMPLATE_SOUND.source,
+    soundId: sound.soundId || sound.id || DEFAULT_TEMPLATE_SOUND.soundId,
+    soundName: sound.soundName || sound.name || DEFAULT_TEMPLATE_SOUND.soundName
+  })
+}
+
+function isSameVoiceRules(left = {}, right = {}) {
+  const normalizedLeft = normalizeVoiceRules(left)
+  const normalizedRight = normalizeVoiceRules(right)
+  return VOICE_RULE_ITEMS.every((item) => !!normalizedLeft[item.key] === !!normalizedRight[item.key])
+}
+
+function isSameSoundBinding(left = {}, right = {}) {
+  const normalizedLeft = normalizeSoundBinding(left)
+  const normalizedRight = normalizeSoundBinding(right)
+  return normalizedLeft.source === normalizedRight.source
+    && normalizedLeft.soundId === normalizedRight.soundId
+    && normalizedLeft.soundName === normalizedRight.soundName
+}
+
+function isSameVoiceTemplateConfig(template, content, rules, soundBinding) {
+  return !!template
+    && template.content === content
+    && isSameVoiceRules(template.rules, rules)
+    && isSameSoundBinding(template.soundBinding, soundBinding)
+}
+
 function normalizeCustomSoundSlots(slots = []) {
   const source = Array.isArray(slots) && slots.length ? slots : CUSTOM_SOUND_SLOTS
   return CUSTOM_SOUND_SLOTS.map((defaultSlot) => {
     const savedSlot = source.find((item) => item && item.id === defaultSlot.id)
-    return Object.assign({}, defaultSlot, savedSlot || {})
+    const slot = Object.assign({}, defaultSlot, savedSlot || {})
+    delete slot.keyMap
+    if (!slot.tempFilePath) {
+      slot.status = '待选择'
+      slot.transferred = false
+      slot.transferProgress = 0
+    } else if (slot.status !== '上传中') {
+      slot.status = slot.transferred ? '车盒就绪' : '本地就绪'
+      slot.transferProgress = slot.transferred ? 100 : 0
+    }
+    return slot
+  })
+}
+
+function buildSpeakerSoundPayload(source, id, name, fileName = '', templateId = '') {
+  const payload = {
+    source,
+    soundId: id,
+    soundName: name,
+    fileName: fileName || ''
+  }
+  if (templateId) {
+    payload.templateId = templateId
+  }
+  return payload
+}
+
+function formatFileSize(size = 0) {
+  const bytes = Number(size) || 0
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  return `${Math.max(0.1, bytes / 1024).toFixed(bytes >= 10240 ? 0 : 1)} KB`
+}
+
+function decorateCustomSoundSlots(slots = [], connectedDeviceId = '') {
+  return normalizeCustomSoundSlots(slots).map((slot) => {
+    const readyOnCurrentDevice = !!(
+      slot.transferred
+      && connectedDeviceId
+      && `${slot.transferredDeviceId || ''}` === `${connectedDeviceId}`
+    )
+    return Object.assign({}, slot, {
+      readyOnCurrentDevice,
+      fileSizeLabel: formatFileSize(slot.fileSize),
+      status: slot.status === '上传中'
+        ? '上传中'
+        : (slot.tempFilePath ? (readyOnCurrentDevice ? '车盒就绪' : '本地就绪') : '待选择'),
+      transferProgress: slot.status === '上传中'
+        ? Math.max(0, Math.min(100, Number(slot.transferProgress) || 0))
+        : (readyOnCurrentDevice ? 100 : 0)
+    })
   })
 }
 
@@ -104,7 +201,7 @@ function getSoundMeta(soundBinding = DEFAULT_TEMPLATE_SOUND, customSoundSlots = 
       id: soundBinding.soundId,
       name: soundBinding.soundName || (slot && slot.name) || '自定义音效',
       fileName: slot && slot.fileName ? slot.fileName : '未选择文件',
-      status: slot && slot.status ? slot.status : '待上传'
+      status: slot && slot.status ? slot.status : '待选择'
     }
   }
 
@@ -118,17 +215,6 @@ function getSoundMeta(soundBinding = DEFAULT_TEMPLATE_SOUND, customSoundSlots = 
   }
 }
 
-function normalizeDrivingSoundItems(items = []) {
-  if (!Array.isArray(items) || !items.length) {
-    return DRIVING_SOUND_ITEMS
-  }
-
-  return DRIVING_SOUND_ITEMS.map((defaultItem) => {
-    const savedItem = items.find((item) => item && item.key === defaultItem.key)
-    return Object.assign({}, defaultItem, savedItem || {})
-  })
-}
-
 Page({
   feedbackTimer: null,
   data: {
@@ -138,7 +224,6 @@ Page({
     quickVoiceSnippets: QUICK_VOICE_SNIPPETS,
     presetSounds: PRESET_SOUND_ITEMS,
     customSoundSlots: CUSTOM_SOUND_SLOTS,
-    drivingSoundItems: DRIVING_SOUND_ITEMS,
     voiceContentLimit: VOICE_CONTENT_LIMIT,
     voiceTemplates: [],
     selectedVoiceTemplateId: 'voice-welcome',
@@ -153,24 +238,29 @@ Page({
     speaker: {
       volume: 70,
       moduleEnabled: true,
-      status: '空闲中',
-      recent: '上车欢迎'
+      status: '未知',
+      recent: '无'
     },
     broadcast: {
       activeMode: '待机',
       musicOutOn: false,
       karaokeOn: false,
       playerName: '未绑定播放器',
-      currentSound: '无外放'
+      currentSound: '无外放',
+      musicRestoreAmbient: null
     },
     voiceRules: {
       doorOpen: true,
       doorClose: true,
       lock: true,
       unlock: true,
-      welcome: true
+      welcome: true,
+      turnLeft: false,
+      turnRight: false,
+      reverse: false
     },
     nearbyDeviceCount: 0,
+    connectedDeviceId: '',
     connection: {
       stage: '蓝牙未连接',
       adapter: '适配器待检查',
@@ -278,7 +368,6 @@ Page({
       voiceTemplates: normalizeVoiceTemplates(rawSceneCenter.voiceTemplates),
       customVoiceContent: rawSceneCenter.customVoiceContent || '',
       customSoundSlots: normalizeCustomSoundSlots(rawSceneCenter.customSoundSlots),
-      drivingSoundItems: normalizeDrivingSoundItems(rawSceneCenter.drivingSoundItems),
       selectedVoiceTemplateId: rawSceneCenter.selectedVoiceTemplateId || 'voice-welcome',
       voiceModuleEnabled: typeof rawSceneCenter.voiceModuleEnabled === 'boolean' ? rawSceneCenter.voiceModuleEnabled : true,
       speakerVolume: typeof rawSceneCenter.speakerVolume === 'number' ? rawSceneCenter.speakerVolume : 70
@@ -290,6 +379,7 @@ Page({
       normalizeSoundBinding(selectedTemplate && selectedTemplate.soundBinding),
       sceneCenter.customSoundSlots
     )
+    const connectedDeviceId = bleStatus.connected ? `${bleStatus.deviceId || ''}` : ''
 
     this.setData({
       themeMode: app.getUiState().themeMode || 'light',
@@ -297,18 +387,19 @@ Page({
       voiceTemplates: sceneCenter.voiceTemplates,
       selectedVoiceTemplateId: sceneCenter.selectedVoiceTemplateId,
       selectedTemplateSound,
+      presetSounds: PRESET_SOUND_ITEMS,
       customVoiceContent: (selectedTemplate && selectedTemplate.content) || sceneCenter.customVoiceContent,
-      customSoundSlots: sceneCenter.customSoundSlots,
-      drivingSoundItems: sceneCenter.drivingSoundItems,
+      customSoundSlots: decorateCustomSoundSlots(sceneCenter.customSoundSlots, connectedDeviceId),
       voiceRules: activeRules,
       'speaker.volume': sceneCenter.speakerVolume,
       'speaker.moduleEnabled': sceneCenter.voiceModuleEnabled,
       'speaker.status': vehicleState.speakerStatus || '空闲中',
       'speaker.recent': getTemplateDisplayName(selectedTemplate),
       'connection.stage': bleStatus.connected ? `蓝牙已连接 · ${bleStatus.deviceName}` : '蓝牙未连接',
-      'connection.adapter': bleStatus.adapterReady ? (bleStatus.mockMode ? '当前为模拟模式' : '适配器已就绪') : '蓝牙适配器未就绪',
+      'connection.adapter': bleStatus.adapterReady ? '适配器已就绪' : '蓝牙适配器未就绪',
       'connection.notify': bleStatus.notifyEnabled ? '通知已订阅' : '通知未开启',
       bleConnected: !!bleStatus.connected,
+      connectedDeviceId,
       nearbyDeviceCount: discoveredDevices.length
     })
 
@@ -351,7 +442,7 @@ Page({
     this.showPageFeedback({
       tone: 'warn',
       title: '请先连接蓝牙设备',
-      detail: '连接成功后，预置音效、自定义音效、实时喊话和 K 歌指令才可以下发到控制模块。'
+      detail: ''
     })
     return false
   },
@@ -366,9 +457,25 @@ Page({
     this.showPageFeedback({
       tone: 'warn',
       title: '设备未鉴权',
-      detail: '请先完成设备安全校验，再下发语音与音效相关指令。'
+      detail: ''
     })
     return false
+  },
+
+  deferSyncWhenUnavailable(options = {}) {
+    if (ble.getBleStatus().connected && ble.isAuthorized()) {
+      return false
+    }
+
+    this.setData({ pendingSync: true, autoSyncTriggered: false })
+    this.showPageFeedback({
+      tone: 'info',
+      title: options.title || '配置已保存',
+      detail: ble.getBleStatus().connected
+        ? (options.unauthorizedDetail || '设备已连接但尚未完成安全校验，当前配置已保存在本地，鉴权完成后会继续同步。')
+        : (options.offlineDetail || '当前未连接设备，配置已保存在本地，连接后会继续同步。')
+    })
+    return true
   },
 
   openDeviceManager() {
@@ -384,13 +491,6 @@ Page({
     }
 
     if (!this.ensureAuthorized()) {
-      if (!silent) {
-        this.showPageFeedback({
-          tone: 'warn',
-          title: '设备不可用',
-          detail: '请先连接并完成设备鉴权，再同步语音模块配置。'
-        })
-      }
       return
     }
 
@@ -408,30 +508,39 @@ Page({
       await this.withActionBusy(async () => {
         await ble.sendCommand('voiceModule', { enabled })
         await ble.sendCommand('speakerVolume', { volume })
-        await Promise.all(Object.keys(rules).map((ruleKey) => {
-          return ble.sendCommand('voiceRule', {
-            ruleKey,
-            enabled: !!rules[ruleKey]
-          })
-        }))
         if (template) {
           await ble.sendCommand('speakerTemplate', {
             templateId: template.id,
-            templateName: template.name
+            templateName: template.name,
+            enabled: template.enabled !== false
           })
         }
+        await Promise.all(Object.keys(rules).map((ruleKey) => {
+          return ble.sendCommand('voiceRule', {
+            templateId: template ? template.id : '',
+            rule: ruleKey,
+            state: !!rules[ruleKey]
+          })
+        }))
         if (content) {
           await ble.sendCommand('voiceContent', {
+            templateId: template ? template.id : '',
             content,
             templateName: template ? template.name : '自定义播报'
           })
         }
-        await ble.sendCommand('speakerSound', {
-          source: soundBinding.source,
-          soundId: soundBinding.soundId,
-          soundName: soundMeta.name,
-          fileName: soundMeta.fileName
-        })
+        let syncedSound = soundMeta
+        if (soundBinding.source === 'custom') {
+          const customSlot = this.data.customSoundSlots.find((item) => item.id === soundBinding.soundId)
+          syncedSound = await this.transferCustomSoundToDevice(customSlot)
+        }
+        await ble.sendCommand('speakerSound', buildSpeakerSoundPayload(
+          soundBinding.source,
+          soundBinding.soundId,
+          soundMeta.name,
+          syncedSound.fileName,
+          template ? template.id : ''
+        ))
       })
       this.setData({ pendingSync: false })
       if (silent) {
@@ -487,6 +596,15 @@ Page({
     return false
   },
 
+  setBroadcastMode(activeMode, currentSound, options = {}) {
+    this.setData({
+      'broadcast.activeMode': activeMode,
+      'broadcast.currentSound': currentSound,
+      'broadcast.musicOutOn': !!options.musicOutOn,
+      'broadcast.karaokeOn': !!options.karaokeOn
+    })
+  },
+
   async toggleTemplateSwitch(event) {
     if (!this.ensureActionAvailable()) {
       return
@@ -497,41 +615,51 @@ Page({
       return
     }
 
+    const app = getApp()
     const nextEnabled = !targetTemplate.enabled
-    const nextTemplates = this.data.voiceTemplates.map((t) => (
+    const previousTemplates = cloneData(this.data.voiceTemplates)
+    const nextTemplates = previousTemplates.map((t) => (
       t.id === id ? Object.assign({}, t, { enabled: nextEnabled }) : t
     ))
 
-    getApp().updateSceneCenter({ voiceTemplates: nextTemplates })
+    app.updateSceneCenter({ voiceTemplates: nextTemplates })
     this.setData({ voiceTemplates: nextTemplates })
 
-    if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '模板开关已保存',
-        detail: `模板 ${targetTemplate.name} 已${nextEnabled ? '开启' : '关闭'}。`
-      })
+    if (this.deferSyncWhenUnavailable({
+      title: '模板开关已保存',
+      offlineDetail: `模板 ${targetTemplate.name} 已${nextEnabled ? '开启' : '关闭'}。`,
+      unauthorizedDetail: `模板 ${targetTemplate.name} 已${nextEnabled ? '开启' : '关闭'}，待设备完成安全校验后会继续同步。`
+    })) {
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('speakerTemplate', {
-        templateId: targetTemplate.id,
-        templateName: targetTemplate.name,
-        enabled: nextEnabled
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('speakerTemplate', {
+          templateId: targetTemplate.id,
+          templateName: targetTemplate.name,
+          enabled: nextEnabled
+        })
+        this.showPageFeedback({
+          tone: 'success',
+          title: '模板状态已下发',
+          detail: `模板 ${targetTemplate.name} 的状态已更新到设备。`
+        })
+        this.setData({ pendingSync: false })
       })
+    } catch (error) {
+      app.updateSceneCenter({ voiceTemplates: previousTemplates })
+      this.setData({ voiceTemplates: previousTemplates })
       this.showPageFeedback({
-        tone: 'success',
-        title: '模板状态已下发',
-        detail: `模板 ${targetTemplate.name} 的状态已更新到设备。`
+        tone: 'warn',
+        title: '模板状态更新失败',
+        detail: error.message || '设备未确认模板状态变更，页面已回滚到上一次成功状态。'
       })
-      this.setData({ pendingSync: false })
-    })
+    }
     this.refreshPageState()
   },
 
-  async selectVoiceTemplate(event) {
+  selectVoiceTemplate(event) {
     if (!this.ensureActionAvailable()) {
       return
     }
@@ -542,6 +670,16 @@ Page({
     }
 
     const app = getApp()
+    const soundBinding = normalizeSoundBinding(template.soundBinding)
+    const customSlot = soundBinding.source === 'custom'
+      ? this.data.customSoundSlots.find((item) => item.id === soundBinding.soundId)
+      : null
+    const preset = soundBinding.source === 'preset'
+      ? this.data.presetSounds.find((item) => item.id === soundBinding.soundId)
+      : null
+    const templateSound = preset
+      ? Object.assign({ source: 'preset', fileName: '', status: '预置' }, preset)
+      : getSoundMeta(soundBinding, this.data.customSoundSlots)
     app.updateSceneCenter({
       selectedVoiceTemplateId: template.id,
       customVoiceContent: template.content
@@ -550,41 +688,12 @@ Page({
       selectedVoiceTemplateId: template.id,
       customVoiceContent: template.content,
       voiceRules: normalizeVoiceRules(template.rules),
-      selectedTemplateSound: getSoundMeta(template.soundBinding, this.data.customSoundSlots),
+      selectedTemplateSound: templateSound,
       'speaker.recent': template.name
     })
-    if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '播报模板已保存',
-        detail: '当前未连接设备，连接后会按当前模板继续同步。'
-      })
-      return
+    if (soundBinding.source === 'custom' && (!customSlot || !customSlot.tempFilePath)) {
+      this.setData({ pendingSync: true })
     }
-
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('speakerTemplate', {
-        templateId: template.id,
-        templateName: template.name
-      })
-      await ble.sendCommand('voiceContent', {
-        content: template.content,
-        templateName: template.name
-      })
-      await ble.sendCommand('speakerSound', {
-        source: template.soundBinding.source,
-        soundId: template.soundBinding.soundId,
-        soundName: template.soundBinding.soundName
-      })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '播报模板已切换',
-        detail: '后续播报会按当前模板、规则开关和绑定音效执行。'
-      })
-      this.setData({ pendingSync: false })
-    })
-    this.refreshPageState()
   },
 
   updateVoiceContent(event) {
@@ -597,8 +706,19 @@ Page({
 
   insertQuickVoiceSnippet(event) {
     const { text } = event.currentTarget.dataset
-    const current = this.data.customVoiceContent || ''
-    const merged = `${current}${current ? '，' : ''}${text || ''}`.slice(0, VOICE_CONTENT_LIMIT)
+    const snippet = String(text || '').trim()
+    const current = (this.data.customVoiceContent || '').trim()
+    if (!snippet) {
+      return
+    }
+
+    const clauses = current.split(/[，,。！？!?；;：:\s]+/).filter(Boolean)
+    if (clauses[clauses.length - 1] === snippet) {
+      return
+    }
+
+    const separator = current && !/[，,。！？!?；;：:]$/.test(current) ? '，' : ''
+    const merged = `${current}${separator}${snippet}`.slice(0, VOICE_CONTENT_LIMIT)
     this.setData({
       customVoiceContent: merged
     })
@@ -609,35 +729,11 @@ Page({
     if (!this.ensureActionAvailable()) {
       return
     }
-    if (!this.ensureAuthorized()) {
-      return
-    }
-
     const content = this.getValidatedVoiceContent()
     if (!content) {
       return
     }
-
-    const template = this.data.voiceTemplates.find((item) => item.id === this.data.selectedVoiceTemplateId)
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('voiceContent', {
-        content,
-        templateName: template ? template.name : '自定义播报'
-      })
-      await ble.sendCommand('speakerSound', {
-        source: this.data.selectedTemplateSound.source,
-        soundId: this.data.selectedTemplateSound.id,
-        soundName: this.data.selectedTemplateSound.name,
-        fileName: this.data.selectedTemplateSound.fileName
-      })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '播报模板已写入',
-        detail: '控制模块会使用当前内容、规则开关和绑定音效执行播报。'
-      })
-      this.setData({ pendingSync: false })
-    })
-    this.refreshPageState()
+    return this.syncToDevice()
   },
 
   addVoiceTemplate() {
@@ -647,12 +743,16 @@ Page({
       return
     }
 
-    const duplicatedTemplate = this.data.voiceTemplates.find((item) => item.content === content)
+    const rules = normalizeVoiceRules(this.data.voiceRules)
+    const soundBinding = buildSoundBindingFromMeta(this.data.selectedTemplateSound)
+    const duplicatedTemplate = this.data.voiceTemplates.find((item) => (
+      isSameVoiceTemplateConfig(item, content, rules, soundBinding)
+    ))
     if (duplicatedTemplate) {
       this.showPageFeedback({
         tone: 'info',
         title: '已有相同模板',
-        detail: `${duplicatedTemplate.name} 已包含这条播报内容，无需重复保存。`
+        detail: `${duplicatedTemplate.name} 的文案、触发条件和绑定音效一致，无需重复保存。`
       })
       return
     }
@@ -661,12 +761,8 @@ Page({
       name: `自定义播报 ${this.data.voiceTemplates.length + 1}`,
       content,
       category: '自定义',
-      rules: normalizeVoiceRules(this.data.voiceRules),
-      soundBinding: normalizeSoundBinding({
-        source: this.data.selectedTemplateSound.source,
-        soundId: this.data.selectedTemplateSound.id,
-        soundName: this.data.selectedTemplateSound.name
-      })
+      rules,
+      soundBinding
     })
     app.updateSceneCenter({
       selectedVoiceTemplateId: createdTemplate.id,
@@ -712,6 +808,7 @@ Page({
     }
     const { rule } = event.currentTarget.dataset
     const enabled = !this.data.voiceRules[rule]
+    const previousRules = cloneData(this.data.voiceRules)
     const nextRules = Object.assign({}, this.data.voiceRules, {
       [rule]: enabled
     })
@@ -721,28 +818,41 @@ Page({
     this.setData({
       voiceRules: nextRules
     })
-    if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '规则配置已保存',
-        detail: '当前未连接设备，连接后会按当前规则继续同步。'
-      })
+    if (this.deferSyncWhenUnavailable({
+      title: '规则配置已保存',
+      offlineDetail: '当前未连接设备，连接后会按当前规则继续同步。',
+      unauthorizedDetail: '设备已连接但尚未完成安全校验，当前规则已保存在本地，鉴权完成后会继续同步。'
+    })) {
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('voiceRule', {
-        ruleKey: rule,
-        enabled
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('voiceRule', {
+          templateId: this.data.selectedVoiceTemplateId,
+          rule,
+          state: enabled
+        })
+        this.showPageFeedback({
+          tone: 'success',
+          title: enabled ? '规则已开启' : '规则已关闭',
+          detail: '当前模板的规则开关已同步到控制模块。'
+        })
+        this.setData({ pendingSync: false })
+      })
+    } catch (error) {
+      this.updateSelectedTemplateConfig({
+        rules: previousRules
+      })
+      this.setData({
+        voiceRules: previousRules
       })
       this.showPageFeedback({
-        tone: 'success',
-        title: enabled ? '规则已开启' : '规则已关闭',
-        detail: '当前模板的规则开关已同步到控制模块。'
+        tone: 'warn',
+        title: '规则更新失败',
+        detail: error.message || '设备未确认规则变更，页面已回滚到上一次成功状态。'
       })
-      this.setData({ pendingSync: false })
-    })
+    }
     this.refreshPageState()
   },
 
@@ -752,31 +862,44 @@ Page({
     }
     const enabled = !this.data.speaker.moduleEnabled
     const app = getApp()
+    const previousEnabled = !!this.data.speaker.moduleEnabled
     app.updateSceneCenter({
       voiceModuleEnabled: enabled
     })
     this.setData({
       'speaker.moduleEnabled': enabled
     })
-    if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '语音模块配置已保存',
-        detail: `当前已设为${enabled ? '开启' : '关闭'}，连接后会继续同步。`
-      })
+    if (this.deferSyncWhenUnavailable({
+      title: '语音模块配置已保存',
+      offlineDetail: `当前已设为${enabled ? '开启' : '关闭'}，连接后会继续同步。`,
+      unauthorizedDetail: `当前已设为${enabled ? '开启' : '关闭'}，待设备完成安全校验后会继续同步。`
+    })) {
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('voiceModule', { enabled })
-      this.showPageFeedback({
-        tone: 'success',
-        title: enabled ? '语音模块已开启' : '语音模块已关闭',
-        detail: '开门、关门等事件是否播报会受这个开关影响。'
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('voiceModule', { enabled })
+        this.showPageFeedback({
+          tone: 'success',
+          title: enabled ? '语音模块已开启' : '语音模块已关闭',
+          detail: '开门、关门等事件是否播报会受这个开关影响。'
+        })
+        this.setData({ pendingSync: false })
       })
-      this.setData({ pendingSync: false })
-    })
+    } catch (error) {
+      app.updateSceneCenter({
+        voiceModuleEnabled: previousEnabled
+      })
+      this.setData({
+        'speaker.moduleEnabled': previousEnabled
+      })
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '语音模块更新失败',
+        detail: error.message || '设备未确认语音模块状态，页面已回滚到上一次成功状态。'
+      })
+    }
     this.refreshPageState()
   },
 
@@ -785,6 +908,7 @@ Page({
       return
     }
     const { step } = event.currentTarget.dataset
+    const previousVolume = this.data.speaker.volume
     const nextVolume = Math.min(100, Math.max(10, this.data.speaker.volume + Number(step)))
     const app = getApp()
     app.updateSceneCenter({
@@ -793,25 +917,37 @@ Page({
     this.setData({
       'speaker.volume': nextVolume
     })
-    if (!ble.getBleStatus().connected) {
-      this.setData({ pendingSync: true, autoSyncTriggered: false })
-      this.showPageFeedback({
-        tone: 'info',
-        title: '播报音量已保存',
-        detail: `${nextVolume}% 已保存在本地，连接后会继续同步。`
-      })
+    if (this.deferSyncWhenUnavailable({
+      title: '播报音量已保存',
+      offlineDetail: `${nextVolume}% 已保存在本地，连接后会继续同步。`,
+      unauthorizedDetail: `${nextVolume}% 已保存在本地，待设备完成安全校验后会继续同步。`
+    })) {
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('speakerVolume', { volume: nextVolume })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '播报音量已更新',
-        detail: `后续播报和提示音会按 ${nextVolume}% 音量执行。`
+    try {
+      await this.withActionBusy(async () => {
+        await ble.sendCommand('speakerVolume', { volume: nextVolume })
+        this.showPageFeedback({
+          tone: 'success',
+          title: '播报音量已更新',
+          detail: `后续播报和提示音会按 ${nextVolume}% 音量执行。`
+        })
+        this.setData({ pendingSync: false })
       })
-      this.setData({ pendingSync: false })
-    })
+    } catch (error) {
+      app.updateSceneCenter({
+        speakerVolume: previousVolume
+      })
+      this.setData({
+        'speaker.volume': previousVolume
+      })
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '播报音量更新失败',
+        detail: error.message || '设备未确认音量变更，页面已回滚到上一次成功状态。'
+      })
+    }
     this.refreshPageState()
   },
 
@@ -828,10 +964,7 @@ Page({
         preset: '实时喊话',
         live: true
       })
-      this.setData({
-        'broadcast.activeMode': '实时喊话',
-        'broadcast.currentSound': '拾音器实时外放'
-      })
+      this.setBroadcastMode('实时喊话', '拾音器实时外放')
       this.showPageFeedback({
         tone: 'success',
         title: '实时播报已开启',
@@ -855,10 +988,7 @@ Page({
         source: 'cabin-mic',
         live: true
       })
-      this.setData({
-        'broadcast.activeMode': '车内喊话',
-        'broadcast.currentSound': '车内拾音器'
-      })
+      this.setBroadcastMode('车内喊话', '车内拾音器')
       this.showPageFeedback({
         tone: 'success',
         title: '车内喊话已开启',
@@ -877,6 +1007,14 @@ Page({
     }
 
     const enabled = !this.data.broadcast.karaokeOn
+    if (enabled && this.data.broadcast.playerName === '未绑定播放器') {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先绑定播放器',
+        detail: '无麦 K 歌需要先绑定车载蓝牙播放器，再开启伴奏外放。'
+      })
+      return
+    }
     await this.withActionBusy(async () => {
       if (enabled) {
         await ble.sendCommand('speakerPlay', {
@@ -888,11 +1026,11 @@ Page({
         await ble.sendCommand('speakerStop')
       }
 
-      this.setData({
-        'broadcast.karaokeOn': enabled,
-        'broadcast.activeMode': enabled ? '无麦K歌' : '待机',
-        'broadcast.currentSound': enabled ? '播放器伴奏' : '无外放'
-      })
+      this.setBroadcastMode(
+        enabled ? '无麦K歌' : '待机',
+        enabled ? '播放器伴奏' : '无外放',
+        { karaokeOn: enabled }
+      )
       this.showPageFeedback({
         tone: enabled ? 'success' : 'info',
         title: enabled ? '无麦K歌已开启' : '无麦K歌已关闭',
@@ -912,57 +1050,54 @@ Page({
       return
     }
 
-    this.setData({
-      'broadcast.activeMode': '预置音效',
-      'broadcast.currentSound': preset.name
-    })
-
     await this.withActionBusy(async () => {
       await ble.sendCommand('speakerPlay', {
         preset: preset.name,
-        source: 'preset',
-        keyMap: preset.keyMap
+        source: 'preset'
       })
+      this.setBroadcastMode('预置音效', preset.name)
       this.showPageFeedback({
         tone: 'success',
-        title: '预置音效已开始外放',
-        detail: `${preset.name} 已开始外放，${preset.keyMap} 可映射为快捷键。`
+        title: `${preset.name} 正在播放`,
+        detail: ''
       })
     })
     this.refreshPageState()
   },
 
-  mapPresetToKey(event) {
-    const { id } = event.currentTarget.dataset
-    const preset = this.data.presetSounds.find((item) => item.id === id)
-    if (!preset) {
-      return
-    }
-
-    this.setData({
-      'broadcast.currentSound': preset.name
-    })
-    this.showPageFeedback({
-      tone: 'info',
-      title: '预置音效映射已保存',
-      detail: `${preset.name} 当前映射到 ${preset.keyMap}。`
+  persistCustomSoundFile(filePath = '') {
+    return new Promise((resolve) => {
+      if (!filePath || typeof wx.saveFile !== 'function' || /^wxfile:\/\/usr\//.test(filePath)) {
+        resolve(filePath)
+        return
+      }
+      wx.saveFile({
+        tempFilePath: filePath,
+        success: (result) => resolve(result.savedFilePath || filePath),
+        fail: () => resolve(filePath)
+      })
     })
   },
 
-  uploadCustomSound(event) {
+  chooseCustomSoundFile(event) {
     const { id } = event.currentTarget.dataset
     const slot = this.data.customSoundSlots.find((item) => item.id === id)
     if (!slot) {
       return
     }
 
-    const applyFile = (fileName, tempFilePath = '') => {
+    const applyFile = (fileName, tempFilePath = '', fileSize = 0) => {
       const nextSlots = this.data.customSoundSlots.map((item) => (
         item.id === id
           ? Object.assign({}, item, {
-            status: '已上传',
+            status: '本地就绪',
             fileName: fileName || '自定义音效文件',
-            tempFilePath: tempFilePath || ''
+            tempFilePath: tempFilePath || '',
+            fileSize: Number(fileSize) || 0,
+            transferred: false,
+            transferredDeviceId: '',
+            transferProgress: 0,
+            checksum: ''
           })
           : item
       ))
@@ -970,8 +1105,8 @@ Page({
       getApp().updateSceneCenter({ customSoundSlots: nextSlots })
       this.showPageFeedback({
         tone: 'success',
-        title: '自定义音效已保存',
-        detail: `${slot.name} 已上传，可设为模板音效或下发到控制模块。`
+        title: '音效已选好',
+        detail: '下一步上传到车盒'
       })
     }
 
@@ -979,18 +1114,225 @@ Page({
       wx.chooseMessageFile({
         count: 1,
         type: 'file',
-        success: (result) => {
+        extension: ['mp3', 'wav', 'aac', 'm4a'],
+        success: async (result) => {
           const file = result.tempFiles && result.tempFiles[0]
-          applyFile(file && file.name, file && file.path)
+          if (!file || !file.name) {
+            this.showPageFeedback({
+              tone: 'warn',
+              title: '未选择音效文件',
+              detail: `${slot.name} 未检测到可用文件，请重新选择后再上传。`
+            })
+            return
+          }
+          const fileSize = Number(file.size) || 0
+          if (fileSize <= 0 || fileSize > MAX_CUSTOM_SOUND_FILE_SIZE) {
+            this.showPageFeedback({
+              tone: 'warn',
+              title: fileSize > MAX_CUSTOM_SOUND_FILE_SIZE ? '音效文件过大' : '音效文件为空',
+              detail: '请选择大小不超过 512 KB 的有效音频文件。'
+            })
+            return
+          }
+          if (utf8ByteLength(file.name) > 0xFF) {
+            this.showPageFeedback({
+              tone: 'warn',
+              title: '音效文件名过长',
+              detail: '文件名编码后不能超过 255 字节，请缩短文件名后重试。'
+            })
+            return
+          }
+          const savedFilePath = await this.persistCustomSoundFile(file.path)
+          applyFile(file.name, savedFilePath, file.size)
         },
-        fail: () => {
-          applyFile('演示音效.mp3')
+        fail: (error) => {
+          if (/cancel/i.test(`${error && error.errMsg || ''}`)) {
+            return
+          }
+          this.showPageFeedback({
+            tone: 'warn',
+            title: '选择文件失败',
+            detail: ''
+          })
         }
       })
       return
     }
 
-    applyFile('演示音效.mp3')
+    this.showPageFeedback({
+      tone: 'warn',
+      title: '当前环境不支持上传',
+      detail: '请在支持文件选择能力的微信环境中重新上传自定义音效。'
+    })
+  },
+
+  uploadCustomSound(event) {
+    return this.chooseCustomSoundFile(event)
+  },
+
+  readSoundFile(filePath) {
+    return new Promise((resolve, reject) => {
+      if (!filePath || typeof wx.getFileSystemManager !== 'function') {
+        reject(new Error('音效文件路径不可用'))
+        return
+      }
+      wx.getFileSystemManager().readFile({
+        filePath,
+        success: (result) => resolve(result.data),
+        fail: reject
+      })
+    })
+  },
+
+  getSoundFileDigest(filePath) {
+    return new Promise((resolve) => {
+      if (!filePath || typeof wx.getFileSystemManager !== 'function') {
+        resolve('')
+        return
+      }
+      wx.getFileSystemManager().getFileInfo({
+        filePath,
+        digestAlgorithm: 'md5',
+        success: (result) => {
+          const digest = String(result.digest || '').trim().toLowerCase()
+          resolve(/^[0-9a-f]{32}$/.test(digest) ? digest : '')
+        },
+        fail: () => resolve('')
+      })
+    })
+  },
+
+  soundChunkToBase64(chunk) {
+    if (typeof wx.arrayBufferToBase64 === 'function') {
+      return wx.arrayBufferToBase64(chunk.buffer)
+    }
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(chunk).toString('base64')
+    }
+    throw new Error('当前环境不支持音频分片编码')
+  },
+
+  updateCustomSoundSlot(id, patch = {}, options = {}) {
+    const rawSlots = this.data.customSoundSlots.map((item) => (
+      item.id === id ? Object.assign({}, item, patch) : item
+    ))
+    const nextSlots = decorateCustomSoundSlots(rawSlots, this.data.connectedDeviceId)
+    this.setData({ customSoundSlots: nextSlots })
+    if (options.persist !== false) {
+      getApp().updateSceneCenter({ customSoundSlots: nextSlots })
+    }
+    return nextSlots.find((item) => item.id === id) || null
+  },
+
+  async transferCustomSoundToDevice(slot) {
+    if (!slot || !slot.tempFilePath) {
+      throw new Error('请先选择本地音效文件')
+    }
+    const connectedDeviceId = `${ble.getBleStatus().deviceId || ''}`
+    if (slot.transferred && connectedDeviceId && `${slot.transferredDeviceId || ''}` === connectedDeviceId) {
+      return slot
+    }
+    if (Number(slot.fileSize) > MAX_CUSTOM_SOUND_FILE_SIZE) {
+      throw new Error('音效文件不能超过 512 KB')
+    }
+    if (utf8ByteLength(slot.fileName) > 0xFF) {
+      throw new Error('音效文件名编码后不能超过 255 字节')
+    }
+
+    this.updateCustomSoundSlot(slot.id, { status: '上传中', transferProgress: 0, transferred: false })
+    try {
+      const fileBuffer = await this.readSoundFile(slot.tempFilePath)
+      const bytes = new Uint8Array(fileBuffer)
+      if (!bytes.length) throw new Error('音效文件为空')
+      if (bytes.length > MAX_CUSTOM_SOUND_FILE_SIZE) throw new Error('音效文件不能超过 512 KB')
+      const checksum = await this.getSoundFileDigest(slot.tempFilePath)
+      if (!checksum) throw new Error('无法计算音效文件校验值')
+      const requestedChunkSize = 120
+
+      const startResponse = await ble.sendCommand('dataStart', {
+        fileName: slot.fileName,
+        size: bytes.length,
+        checksum,
+        chunkSize: requestedChunkSize
+      })
+      const responsePayload = (startResponse && startResponse.payload) || {}
+      const sessionId = Number(responsePayload.sessionId)
+      const chunkSize = Number(responsePayload.chunkSize)
+      if (!Number.isInteger(sessionId) || sessionId < 1 || sessionId > 0xFFFF) {
+        throw new Error('车盒返回了无效的传输会话号')
+      }
+      if (!Number.isInteger(chunkSize) || chunkSize < MIN_SOUND_CHUNK_SIZE || chunkSize > MAX_SOUND_CHUNK_SIZE) {
+        throw new Error('车盒返回了无效的音频分片大小')
+      }
+
+      let lastProgress = 0
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        const chunk = bytes.slice(offset, offset + chunkSize)
+        await ble.sendCommand('dataChunk', {
+          sessionId,
+          offset,
+          data: this.soundChunkToBase64(chunk)
+        })
+        const progress = Math.min(99, Math.round(((offset + chunk.length) / bytes.length) * 100))
+        if (progress > lastProgress) {
+          lastProgress = progress
+          this.updateCustomSoundSlot(slot.id, {
+            status: '上传中',
+            transferProgress: progress
+          }, { persist: false })
+        }
+      }
+
+      await ble.sendCommand('dataFinish', {
+        sessionId,
+        size: bytes.length,
+        checksum
+      })
+
+      return this.updateCustomSoundSlot(slot.id, {
+        status: '车盒就绪',
+        transferred: true,
+        transferredDeviceId: connectedDeviceId,
+        transferProgress: 100,
+        fileSize: bytes.length,
+        checksum
+      })
+    } catch (error) {
+      this.updateCustomSoundSlot(slot.id, {
+        status: '本地就绪',
+        transferred: false,
+        transferredDeviceId: '',
+        transferProgress: 0
+      })
+      throw error
+    }
+  },
+
+  async uploadSoundToDevice(event) {
+    if (!this.ensureActionAvailable() || !this.ensureAuthorized()) {
+      return
+    }
+    const { id } = event.currentTarget.dataset
+    const slot = this.data.customSoundSlots.find((item) => item.id === id)
+    if (!slot || !slot.tempFilePath) {
+      this.showPageFeedback({ tone: 'warn', title: '请先选择音频', detail: '' })
+      return
+    }
+
+    try {
+      await this.withActionBusy(() => this.transferCustomSoundToDevice(slot))
+      this.showPageFeedback({
+        tone: 'success',
+        title: '已上传到车盒',
+        detail: '现在可以试听或应用到当前场景'
+      })
+    } catch (error) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '上传失败',
+        detail: error.message || '请检查蓝牙连接后重试'
+      })
+    }
   },
 
   async playCustomSound(event) {
@@ -1003,7 +1345,7 @@ Page({
       return
     }
 
-    if (slot.status !== '已上传') {
+    if (!slot.tempFilePath) {
       this.showPageFeedback({
         tone: 'warn',
         title: '请先上传音效',
@@ -1013,15 +1355,13 @@ Page({
     }
 
     await this.withActionBusy(async () => {
+      const transferredSlot = await this.transferCustomSoundToDevice(slot)
       await ble.sendCommand('speakerPlay', {
-        preset: slot.name,
+        preset: transferredSlot.name,
         source: 'custom',
-        fileName: slot.fileName
+        fileName: transferredSlot.fileName
       })
-      this.setData({
-        'broadcast.activeMode': '自定义音效',
-        'broadcast.currentSound': slot.name
-      })
+      this.setBroadcastMode('自定义音效', slot.name)
       this.showPageFeedback({
         tone: 'success',
         title: '自定义音效已开始外放',
@@ -1031,12 +1371,33 @@ Page({
     this.refreshPageState()
   },
 
-  selectTemplateSound(event) {
+  async applySoundToCurrentScene(event) {
+    if (!this.ensureActionAvailable()) {
+      return
+    }
     const { id, source } = event.currentTarget.dataset
-    const soundMeta = getSoundMeta({
-      source,
-      soundId: id
-    }, this.data.customSoundSlots)
+    const template = this.getSelectedTemplate()
+    if (!template) {
+      this.showPageFeedback({ tone: 'warn', title: '请先选择播报场景', detail: '' })
+      return
+    }
+    const customSlot = source === 'custom'
+      ? this.data.customSoundSlots.find((item) => item.id === id)
+      : null
+    if (source === 'custom' && (!customSlot || !customSlot.tempFilePath)) {
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '请先选择音效文件',
+        detail: ''
+      })
+      return
+    }
+    const preset = source === 'preset'
+      ? this.data.presetSounds.find((item) => item.id === id)
+      : null
+    const soundMeta = source === 'preset' && preset
+      ? Object.assign({ source: 'preset', fileName: '', status: '预置' }, preset)
+      : getSoundMeta({ source, soundId: id }, this.data.customSoundSlots)
     this.setData({
       selectedTemplateSound: soundMeta
     })
@@ -1047,48 +1408,57 @@ Page({
         soundName: soundMeta.name
       }
     })
-    this.showPageFeedback({
-      tone: 'info',
-      title: '模板音效已更新',
-      detail: `${soundMeta.name} 已绑定到当前播报模板。`
-    })
-  },
 
-  async sendSoundToDevice(event) {
-    if (!this.ensureActionAvailable()) {
-      return
-    }
-    if (!this.ensureAuthorized()) {
-      return
-    }
-    const { id, source } = event.currentTarget.dataset
-    const soundMeta = getSoundMeta({
-      source,
-      soundId: id
-    }, this.data.customSoundSlots)
-    if (source === 'custom' && soundMeta.status !== '已上传') {
+    if (!ble.getBleStatus().connected || !ble.isAuthorized()) {
+      this.setData({ pendingSync: true, autoSyncTriggered: false })
       this.showPageFeedback({
-        tone: 'warn',
-        title: '请先上传音效',
-        detail: `${soundMeta.name} 还没有可下发的音频文件。`
+        tone: 'info',
+        title: `已用于${template.name}`,
+        detail: '连接车盒后同步'
       })
       return
     }
 
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('speakerSound', {
-        source,
-        soundId: id,
-        soundName: soundMeta.name,
-        fileName: soundMeta.fileName
+    try {
+      await this.withActionBusy(async () => {
+        const transferredSlot = source === 'custom'
+          ? await this.transferCustomSoundToDevice(customSlot)
+          : null
+        await ble.sendCommand('speakerTemplate', {
+          templateId: template.id,
+          templateName: template.name,
+          enabled: template.enabled !== false
+        })
+        await ble.sendCommand('speakerSound', buildSpeakerSoundPayload(
+          source,
+          id,
+          soundMeta.name,
+          transferredSlot ? transferredSlot.fileName : soundMeta.fileName,
+          template.id
+        ))
       })
+      this.setData({ pendingSync: false })
       this.showPageFeedback({
         tone: 'success',
-        title: '音效已下发',
-        detail: `${soundMeta.name} 已下发到设备，可用于后续播报或事件提示。`
+        title: `已用于${template.name}`,
+        detail: soundMeta.name
       })
-    })
-    this.refreshPageState()
+    } catch (error) {
+      this.setData({ pendingSync: true })
+      this.showPageFeedback({
+        tone: 'warn',
+        title: '应用失败',
+        detail: error.message || '请检查蓝牙连接后重试'
+      })
+    }
+  },
+
+  selectTemplateSound(event) {
+    return this.applySoundToCurrentScene(event)
+  },
+
+  sendSoundToDevice(event) {
+    return this.applySoundToCurrentScene(event)
   },
 
   async toggleMusicOut() {
@@ -1100,37 +1470,73 @@ Page({
     }
 
     const enabled = !this.data.broadcast.musicOutOn
-    await this.withActionBusy(async () => {
-      if (enabled) {
-        await ble.sendCommand('speakerPlay', {
-          preset: '外放音乐',
-          source: 'music'
-        })
-        await ble.sendCommand('ambientMode', {
-          mode: '音乐律动',
-          color: '星云青',
-          brightness: 80
-        })
-        getApp().updateSceneCenter({
-          ambientMode: '音乐律动',
-          selectedColor: '星云青',
-          ambientBrightness: 80
-        })
-      } else {
-        await ble.sendCommand('speakerStop')
-      }
+    const app = getApp()
+    const currentScene = app.getSceneCenterState() || {}
+    const restoreAmbient = this.data.broadcast.musicRestoreAmbient || {
+      ambientEnabled: currentScene.ambientEnabled !== false,
+      ambientMode: normalizeAmbientMode(currentScene.ambientMode),
+      selectedColor: currentScene.selectedColor || '冰蓝',
+      ambientColorHex: normalizeAmbientColorHex(
+        currentScene.selectedColor,
+        currentScene.customAmbientColor && currentScene.customAmbientColor.hex
+      ),
+      ambientBrightness: Number(currentScene.ambientBrightness) || 80
+    }
 
-      this.setData({
-        'broadcast.musicOutOn': enabled,
-        'broadcast.activeMode': enabled ? '外放音乐' : this.data.broadcast.activeMode,
-        'broadcast.currentSound': enabled ? '外放音乐' : this.data.broadcast.currentSound
+    try {
+      await this.withActionBusy(async () => {
+        if (enabled) {
+          await ble.sendCommand('speakerPlay', {
+            preset: '外放音乐',
+            source: 'music'
+          })
+          try {
+            await ble.sendCommand('ambientMode', {
+              mode: '音乐律动',
+              color: normalizeAmbientColorHex('星云青'),
+              brightness: 80
+            })
+          } catch (error) {
+            await ble.sendCommand('speakerStop').catch(() => {})
+            throw error
+          }
+          app.updateSceneCenter({
+            ambientMode: '音乐律动',
+            selectedColor: '星云青',
+            ambientBrightness: 80
+          })
+          this.setData({ 'broadcast.musicRestoreAmbient': restoreAmbient })
+          this.setBroadcastMode('外放音乐', '外放音乐', { musicOutOn: true })
+        } else {
+          await ble.sendCommand('speakerStop')
+          if (restoreAmbient.ambientEnabled) {
+            await ble.sendCommand('ambientMode', {
+              mode: normalizeAmbientMode(restoreAmbient.ambientMode),
+              color: normalizeAmbientColorHex(
+                restoreAmbient.ambientColorHex || restoreAmbient.selectedColor
+              ),
+              brightness: restoreAmbient.ambientBrightness
+            })
+          } else {
+            await ble.sendCommand('ambientSwitch', { enabled: false })
+          }
+          app.updateSceneCenter(restoreAmbient)
+          this.setData({ 'broadcast.musicRestoreAmbient': null })
+          this.setBroadcastMode('待机', '无外放')
+        }
+        this.showPageFeedback({
+          tone: 'success',
+          title: enabled ? '音乐外放已开启' : '音乐外放已关闭',
+          detail: enabled ? '氛围灯已自动切换为音乐律动模式。' : '外放已停止，氛围灯已恢复之前的设置。'
+        })
       })
+    } catch (error) {
       this.showPageFeedback({
-        tone: 'success',
-        title: enabled ? '音乐外放已开启' : '音乐外放已关闭',
-        detail: enabled ? '氛围灯已自动切换为音乐律动模式。' : '外放通道已停止播放。'
+        tone: 'warn',
+        title: enabled ? '音乐外放开启失败' : '音乐外放关闭失败',
+        detail: error.message || '控制模块未完整确认音乐与氛围灯联动。'
       })
-    })
+    }
     this.refreshPageState()
   },
 
@@ -1148,54 +1554,6 @@ Page({
     })
   },
 
-  async triggerDrivingSound(event) {
-    if (!this.ensureActionAvailable()) {
-      return
-    }
-    const { key } = event.currentTarget.dataset
-    const sound = this.data.drivingSoundItems.find((item) => item.key === key)
-    if (!sound || !this.ensureAuthorized()) {
-      return
-    }
-
-    await this.withActionBusy(async () => {
-      await ble.sendCommand('speakerPlay', {
-        preset: sound.label,
-        source: 'vehicle-signal',
-        trigger: sound.trigger
-      })
-      this.setData({
-        'broadcast.activeMode': '行车音效',
-        'broadcast.currentSound': sound.label
-      })
-      this.showPageFeedback({
-        tone: 'success',
-        title: '行车音效已开始外放',
-        detail: `${sound.label} 已按 ${sound.trigger} 触发。`
-      })
-    })
-    this.refreshPageState()
-  },
-
-  toggleDrivingSound(event) {
-    const { key } = event.currentTarget.dataset
-    const nextItems = this.data.drivingSoundItems.map((item) => (
-      item.key === key ? Object.assign({}, item, { enabled: !item.enabled }) : item
-    ))
-    const current = nextItems.find((item) => item.key === key)
-    getApp().updateSceneCenter({
-      drivingSoundItems: nextItems
-    })
-    this.setData({ drivingSoundItems: nextItems })
-    this.showPageFeedback({
-      tone: 'info',
-      title: '行车音效配置已保存',
-      detail: current
-        ? `${current.label} 当前已设为${current.enabled ? '开启' : '关闭'}。`
-        : '当前配置已更新。'
-    })
-  },
-
   async stopBroadcast() {
     if (!this.ensureActionAvailable()) {
       return
@@ -1206,12 +1564,7 @@ Page({
 
     await this.withActionBusy(async () => {
       await ble.sendCommand('speakerStop')
-      this.setData({
-        'broadcast.musicOutOn': false,
-        'broadcast.karaokeOn': false,
-        'broadcast.activeMode': '待机',
-        'broadcast.currentSound': '无外放'
-      })
+      this.setBroadcastMode('待机', '无外放')
       this.showPageFeedback({
         tone: 'info',
         title: '语音外放已停止',

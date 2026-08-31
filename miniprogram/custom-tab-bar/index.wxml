@@ -1,4 +1,4 @@
-<view class="custom-tab-bar custom-tab-bar--{{themeMode}}">
+<view wx:if="{{visible}}" class="custom-tab-bar custom-tab-bar--{{themeMode}}">
   <view class="custom-tab-bar__inner">
     <block wx:for="{{list}}" wx:key="pagePath">
       <view
@@ -8,6 +8,7 @@
         bindtap="switchTab"
       >
         <view class="custom-tab-bar__pill">
+          <image class="custom-tab-bar__icon" src="{{selected === index ? item.activeIconPath : item.iconPath}}" mode="aspectFit"></image>
           <text class="custom-tab-bar__label">{{item.text}}</text>
         </view>
       </view>

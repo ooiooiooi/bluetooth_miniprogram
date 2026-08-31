@@ -3,6 +3,7 @@
 Component({
   data: {
     selected: 0,
+    visible: true,
     themeMode: 'light',
     color: '#8a93a5',
     selectedColor: '#256cff',
@@ -10,22 +11,26 @@ Component({
       {
         pagePath: '/pages/home/index',
         text: '首页',
-        short: '首'
+        iconPath: '/assets/icons/tab-home.svg',
+        activeIconPath: '/assets/icons/tab-home-active.svg'
       },
       {
         pagePath: '/pages/key/index',
         text: '蓝牙钥匙',
-        short: '钥'
+        iconPath: '/assets/icons/tab-key.svg',
+        activeIconPath: '/assets/icons/tab-key-active.svg'
       },
       {
         pagePath: '/pages/scene/index',
         text: '氛围灯',
-        short: '灯'
+        iconPath: '/assets/icons/tab-light.svg',
+        activeIconPath: '/assets/icons/tab-light-active.svg'
       },
       {
         pagePath: '/pages/mine/index',
         text: '语音控制',
-        short: '音'
+        iconPath: '/assets/icons/tab-audio.svg',
+        activeIconPath: '/assets/icons/tab-audio-active.svg'
       }
     ]
   },

@@ -1,25 +1,43 @@
+const protocol = require('./protocol')
 const {
   encodeCommand,
   decodeResponse,
   mergeVehicleState,
   getDefaultVehicleState,
   setProtocolConfig,
-  getProtocolConfig
-} = require('./protocol')
+  getProtocolConfig,
+  ENCRYPTION_TYPES
+} = protocol
 const { getCommandMeta } = require('./commands')
-const { clone, defaultSmartLinkage } = require('./mock')
+const { computeAuthProof, createClientNonce } = require('./auth')
 
 const DEFAULT_SERVICE = '0000FFE0-0000-1000-8000-00805F9B34FB'
 const DEFAULT_WRITE_CHARACTERISTIC = '0000FFE1-0000-1000-8000-00805F9B34FB'
 const DEFAULT_NOTIFY_CHARACTERISTIC = '0000FFE2-0000-1000-8000-00805F9B34FB'
 const LAST_DEVICE_STORAGE_KEY = 'bluetoothMini.lastDevice'
 const BLE_CONFIG_STORAGE_KEY = 'bluetoothMini.bleConfig'
+const DEVICE_SECRET_STORAGE_KEY = 'bluetoothMini.deviceSecretHex'
+const MASTER_TOKEN_STORAGE_KEY = 'bluetoothMini.masterToken'
+const BOUND_DEVICE_STORAGE_KEY = 'bluetoothMini.boundDeviceId'
+const LEGACY_PLACEHOLDER_SECRET = '00112233445566778899AABBCCDDEEFF'
+const DEFAULT_MTU = 23
+const DEFAULT_WRITE_CHUNK_SIZE = 20
+const PREFERRED_MTU = 247
+const FRAME_HEADER_SIZE = protocol.FRAME_HEADER_SIZE
+const FRAME_OVERHEAD = protocol.FRAME_OVERHEAD
+const MAX_FRAME_PAYLOAD_SIZE = protocol.MAX_FRAME_PAYLOAD_SIZE
+const MAX_INCOMING_BUFFER_SIZE = 8192
+const RETRYABLE_CONNECTION_ERROR_CODES = new Set([10003, 10012])
+const CONNECTION_RETRY_DELAYS = [450, 900]
+const FLOOD_CONTROL_COMMANDS = new Set([
+  'ambient.color',
+  'ambient.brightness'
+])
 
 const state = {
     adapterReady: false,
     scanning: false,
     connected: false,
-    mockMode: false,
     deviceId: '',
     deviceName: '',
     services: [],
@@ -27,9 +45,14 @@ const state = {
     serviceId: DEFAULT_SERVICE,
     writeCharacteristicId: DEFAULT_WRITE_CHARACTERISTIC,
     notifyCharacteristicId: DEFAULT_NOTIFY_CHARACTERISTIC,
-    mockEnabled: false,
     autoReconnect: true,
+  protocolVersion: 'v1.2',
+  frameMode: 'simple',
+  encryptionType: ENCRYPTION_TYPES.none,
+  encryptionKeyHex: '',
   notifyEnabled: false,
+  mtu: DEFAULT_MTU,
+  writeChunkSize: DEFAULT_WRITE_CHUNK_SIZE,
   lastSync: '--:--',
   discoveredDevices: [],
   lastError: '',
@@ -72,6 +95,39 @@ function appendLog(level, title, detail) {
 
 const txQueue = []
 let txBusy = false
+let activeWriteAbort = null
+const commandResponseQueue = []
+let commandResponseBusy = false
+let characteristicValueWatcherBound = false
+let connectionStateWatcherBound = false
+let connectionTask = null
+let connectingDeviceId = ''
+let incomingBuffer = new Uint8Array(0)
+
+function processCommandResponseQueue() {
+  if (commandResponseBusy || commandResponseQueue.length === 0) return
+  commandResponseBusy = true
+  const item = commandResponseQueue.shift()
+  let commandTask
+  try {
+    commandTask = sendCommandNow(item.commandKeyOrName, item.payload)
+  } catch (error) {
+    commandResponseBusy = false
+    item.reject(error)
+    processCommandResponseQueue()
+    return
+  }
+  commandTask
+    .then((result) => {
+      commandResponseBusy = false
+      processCommandResponseQueue()
+      item.resolve(result)
+    }, (error) => {
+      commandResponseBusy = false
+      processCommandResponseQueue()
+      item.reject(error)
+    })
+}
 
 function processTxQueue() {
   if (txBusy || txQueue.length === 0) {
@@ -85,6 +141,7 @@ function processTxQueue() {
   if (!state.connected) {
     txBusy = false
     reject(new Error('蓝牙未连接'))
+    processTxQueue()
     return
   }
 
@@ -95,18 +152,45 @@ function processTxQueue() {
     return
   }
 
+  let settled = false
+  const writeTimeout = setTimeout(() => {
+    if (settled) return
+    settled = true
+    activeWriteAbort = null
+    txBusy = false
+    reject(new Error('蓝牙写入超时，请断开设备后重新连接'))
+    processTxQueue()
+  }, 5000)
+  activeWriteAbort = (error) => {
+    if (settled) return
+    settled = true
+    clearTimeout(writeTimeout)
+    activeWriteAbort = null
+    txBusy = false
+    reject(error)
+  }
+
   wx.writeBLECharacteristicValue({
     deviceId,
     serviceId,
     characteristicId,
     value: buffer,
     success: () => {
+      if (settled) return
+      settled = true
+      clearTimeout(writeTimeout)
+      activeWriteAbort = null
       resolve()
     },
     fail: (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(writeTimeout)
+      activeWriteAbort = null
       reject(error)
     },
     complete: () => {
+      if (!settled || txBusy === false) return
       txBusy = false
       setTimeout(processTxQueue, 20) // 延迟下一条，防止单片机拥堵
     }
@@ -114,16 +198,20 @@ function processTxQueue() {
 }
 
 function enqueueTxTask(task) {
-  // 指令洪泛拦截：如果是同类型的指令，覆盖之前的
-  if (task.commandId) {
-    const existingIdx = txQueue.findIndex((t) => t.commandId === task.commandId)
-    if (existingIdx !== -1) {
-      txQueue[existingIdx].reject(new Error('指令被新指令覆盖'))
-      txQueue.splice(existingIdx, 1)
-    }
-  }
   txQueue.push(task)
   processTxQueue()
+}
+
+function removeQueuedTxGroup(groupId) {
+  if (!groupId) return 0
+  let removed = 0
+  for (let index = txQueue.length - 1; index >= 0; index -= 1) {
+    if (txQueue[index].groupId === groupId) {
+      txQueue.splice(index, 1)
+      removed += 1
+    }
+  }
+  return removed
 }
 
 function appendVehicleEvent(tone, title, detail) {
@@ -143,18 +231,10 @@ function clonePacket(packet) {
   return packet ? JSON.parse(JSON.stringify(packet)) : null
 }
 
-function mergeSmartLinkageConfig(base = {}, patch = {}) {
-  const defaults = clone(defaultSmartLinkage)
-  return {
-    welcome: Object.assign({}, defaults.welcome, base.welcome || {}, patch.welcome || {}),
-    turnSignal: Object.assign({}, defaults.turnSignal, base.turnSignal || {}, patch.turnSignal || {}),
-    brakeAlert: Object.assign({}, defaults.brakeAlert, base.brakeAlert || {}, patch.brakeAlert || {}),
-    speedAdaptive: Object.assign({}, defaults.speedAdaptive, base.speedAdaptive || {}, patch.speedAdaptive || {})
-  }
-}
-
 function sortDevicesBySignal(devices) {
   return devices.slice().sort((left, right) => {
+    const candidateDelta = Number(!!right.isVehicleCandidate) - Number(!!left.isVehicleCandidate)
+    if (candidateDelta !== 0) return candidateDelta
     const leftRssi = typeof left.RSSI === 'number' ? left.RSSI : -999
     const rightRssi = typeof right.RSSI === 'number' ? right.RSSI : -999
     return rightRssi - leftRssi
@@ -171,6 +251,126 @@ function getStorage() {
   }
 
   return null
+}
+
+function getDeviceSecretHex(deviceId = state.deviceId) {
+  const requestedDeviceId = String(deviceId || '')
+  const storage = getStorage()
+  const boundDeviceId = storage ? String(storage.getStorageSync(BOUND_DEVICE_STORAGE_KEY) || '') : ''
+  if (boundDeviceId && requestedDeviceId && boundDeviceId !== requestedDeviceId) {
+    throw new Error('当前车盒没有可用的本机配对密钥')
+  }
+  let saved = storage ? storage.getStorageSync(DEVICE_SECRET_STORAGE_KEY) : ''
+  const savedNormalized = String(saved || '').replace(/[^0-9a-f]/gi, '').toUpperCase()
+  if (savedNormalized === LEGACY_PLACEHOLDER_SECRET) {
+    if (storage && typeof storage.removeStorageSync === 'function') {
+      storage.removeStorageSync(DEVICE_SECRET_STORAGE_KEY)
+      storage.removeStorageSync(MASTER_TOKEN_STORAGE_KEY)
+      storage.removeStorageSync(BOUND_DEVICE_STORAGE_KEY)
+    }
+    saved = ''
+  }
+  const candidate = String(saved ? savedNormalized : state.encryptionKeyHex || '')
+    .replace(/[^0-9a-f]/gi, '')
+    .toUpperCase()
+  if (candidate.length !== 32) throw new Error('未配置有效的32位设备配对密钥')
+  return candidate
+}
+
+function setDeviceSecretHex(secretHex) {
+  const normalized = String(secretHex || '').replace(/[^0-9a-f]/gi, '').toUpperCase()
+  if (normalized.length !== 32) throw new Error('设备配对密钥必须是32位十六进制字符')
+  if (normalized === LEGACY_PLACEHOLDER_SECRET) throw new Error('请输入车盒实际的32位配对密钥')
+  const storage = getStorage()
+  const deviceId = String(state.deviceId || '')
+  if (storage) {
+    const previousDeviceId = String(storage.getStorageSync(BOUND_DEVICE_STORAGE_KEY) || '')
+    if (previousDeviceId && deviceId && previousDeviceId !== deviceId) {
+      storage.removeStorageSync(MASTER_TOKEN_STORAGE_KEY)
+    }
+    storage.setStorageSync(DEVICE_SECRET_STORAGE_KEY, normalized)
+    if (deviceId) storage.setStorageSync(BOUND_DEVICE_STORAGE_KEY, deviceId)
+  }
+  updateState({ encryptionKeyHex: normalized })
+  setProtocolConfig({ encryptionKeyHex: normalized })
+  return normalized
+}
+
+function setMasterToken(token) {
+  const normalized = String(token || '').trim()
+  if (!normalized) throw new Error('设备未返回有效的绑定凭证')
+  const storage = getStorage()
+  if (!storage) throw new Error('当前环境无法保存绑定凭证')
+  storage.setStorageSync(MASTER_TOKEN_STORAGE_KEY, normalized)
+  if (state.deviceId) storage.setStorageSync(BOUND_DEVICE_STORAGE_KEY, state.deviceId)
+  return normalized
+}
+
+function clearMasterToken() {
+  const storage = getStorage()
+  if (storage && typeof storage.removeStorageSync === 'function') {
+    storage.removeStorageSync(MASTER_TOKEN_STORAGE_KEY)
+  }
+}
+
+function clearBindingCredentials() {
+  const storage = getStorage()
+  if (storage && typeof storage.removeStorageSync === 'function') {
+    storage.removeStorageSync(DEVICE_SECRET_STORAGE_KEY)
+    storage.removeStorageSync(MASTER_TOKEN_STORAGE_KEY)
+    storage.removeStorageSync(BOUND_DEVICE_STORAGE_KEY)
+  }
+  updateState({ encryptionKeyHex: '' })
+  setProtocolConfig({ encryptionKeyHex: '' })
+  updateVehicleState({ authorization: state.connected ? '未授权' : '待连接' }, {
+    type: 'credential',
+    event: 'authorization.cleared',
+    message: '本机绑定凭证已清除'
+  })
+  appendLog('info', '本机绑定凭证已清除', state.deviceName || state.deviceId || '当前设备')
+}
+
+function hasBindingCredentials() {
+  const storage = getStorage()
+  if (!storage) return false
+  const boundDeviceId = String(storage.getStorageSync(BOUND_DEVICE_STORAGE_KEY) || '')
+  if (boundDeviceId && state.deviceId && boundDeviceId !== state.deviceId) return false
+  const token = String(storage.getStorageSync(MASTER_TOKEN_STORAGE_KEY) || '').trim()
+  try {
+    return !!token && getDeviceSecretHex(state.deviceId).length === 32
+  } catch (error) {
+    return false
+  }
+}
+
+function requestAuthChallenge(purpose = 'login') {
+  return sendCommand('authChallenge', {
+    purpose,
+    timestamp: Date.now()
+  }).then((result) => {
+    const payload = (result && result.payload) || {}
+    if (!payload.challengeId || !payload.deviceNonce) {
+      throw new Error('设备未返回有效鉴权挑战')
+    }
+    return payload
+  })
+}
+
+function buildChallengeProofPayload(purpose, challengePayload = {}, extraPayload = {}) {
+  const timestamp = Date.now()
+  const clientNonce = createClientNonce()
+  const deviceId = extraPayload.deviceId || state.deviceId || ''
+  const proofMeta = {
+    purpose,
+    deviceId,
+    challengeId: challengePayload.challengeId || '',
+    deviceNonce: challengePayload.deviceNonce || '',
+    clientNonce,
+    timestamp
+  }
+  return Object.assign({}, extraPayload, proofMeta, {
+    proof: computeAuthProof(getDeviceSecretHex(deviceId), proofMeta)
+  })
 }
 
 function loadLastDevice() {
@@ -193,12 +393,25 @@ function loadLastDevice() {
   return state.lastDevice
 }
 
+function scopeLegacyCredentialsToLastDevice() {
+  const storage = getStorage()
+  if (!storage || !state.lastDevice || !state.lastDevice.deviceId) return
+  const boundDeviceId = String(storage.getStorageSync(BOUND_DEVICE_STORAGE_KEY) || '')
+  const secret = String(storage.getStorageSync(DEVICE_SECRET_STORAGE_KEY) || '')
+  const token = String(storage.getStorageSync(MASTER_TOKEN_STORAGE_KEY) || '')
+  if (!boundDeviceId && secret && token) {
+    storage.setStorageSync(BOUND_DEVICE_STORAGE_KEY, state.lastDevice.deviceId)
+  }
+}
+
 function loadBleConfig() {
   const storage = getStorage()
   if (!storage) {
     setProtocolConfig({
-      version: state.protocolVersion || 'v1',
-      frameMode: state.frameMode || 'json'
+      version: state.protocolVersion || 'v1.2',
+      frameMode: state.frameMode || 'simple',
+      encryptionType: state.encryptionType,
+      encryptionKeyHex: state.encryptionKeyHex
     })
     return getBleStatus()
   }
@@ -211,8 +424,10 @@ function loadBleConfig() {
   }
 
   setProtocolConfig({
-    version: state.protocolVersion || 'v1',
-    frameMode: state.frameMode || 'json'
+    version: state.protocolVersion || 'v1.2',
+    frameMode: state.frameMode || 'simple',
+    encryptionType: state.encryptionType,
+    encryptionKeyHex: state.encryptionKeyHex
   })
   return getBleStatus()
 }
@@ -227,7 +442,7 @@ function saveBleConfig() {
     storage.setStorageSync(BLE_CONFIG_STORAGE_KEY, {
       protocolVersion: state.protocolVersion,
       frameMode: state.frameMode,
-      mockEnabled: state.mockEnabled,
+      encryptionType: state.encryptionType,
       autoReconnect: state.autoReconnect,
       serviceId: state.serviceId,
       writeCharacteristicId: state.writeCharacteristicId,
@@ -239,10 +454,13 @@ function saveBleConfig() {
 }
 
 function applyBleConfig(config = {}) {
+  const encryptionType = Number(config.encryptionType)
   updateState({
-    protocolVersion: config.protocolVersion || state.protocolVersion || 'v1',
-    frameMode: config.frameMode || state.frameMode || 'json',
-    mockEnabled: typeof config.mockEnabled === 'boolean' ? config.mockEnabled : state.mockEnabled,
+    protocolVersion: 'v1.2',
+    frameMode: 'simple',
+    encryptionType: encryptionType === ENCRYPTION_TYPES.xteaCtr128
+      ? ENCRYPTION_TYPES.xteaCtr128
+      : ENCRYPTION_TYPES.none,
     autoReconnect: typeof config.autoReconnect === 'boolean' ? config.autoReconnect : state.autoReconnect,
     serviceId: config.serviceId || state.serviceId,
     writeCharacteristicId: config.writeCharacteristicId || state.writeCharacteristicId,
@@ -257,7 +475,7 @@ function saveLastDevice(device) {
 
   state.lastDevice = {
     deviceId: device.deviceId,
-    name: device.name || device.localName || state.deviceName || '未命名设备'
+    name: device.localName || device.name || state.deviceName || '未命名设备'
   }
   appendLog('info', '记住设备', state.lastDevice.name)
 
@@ -348,7 +566,7 @@ let pingTimer = null
 function startPingTimer() {
   stopPingTimer()
   pingTimer = setInterval(() => {
-    if (state.connected) {
+    if (state.connected && isAuthorized()) {
       sendCommand('system.ping').catch(() => {
         // ping 失败可能是正在发别的指令，也可能是断线
       })
@@ -366,192 +584,154 @@ function getVehicleState() {
   return mergeVehicleState(state.vehicleState, {})
 }
 
-function createMockVehicleDelta(commandName, payload = {}) {
-  const meta = getCommandMeta(commandName)
-  const current = getVehicleState()
-
-  if (!meta) {
-    return {}
-  }
-
-  if (meta.name === 'auth.bind') {
-    return {
-      authorization: '已绑定待鉴权'
-    }
-  }
-
-  if (meta.name === 'auth.login') {
-    return {
-      authorization: '已授权'
-    }
-  }
-
-  if (meta.name === 'system.ping') {
-    return {}
-  }
-
-  if (meta.name === 'vehicle.unlock') {
-    return {
-      lockState: 'unlocked',
-      authorization: '已授权'
-    }
-  }
-
-  if (meta.name === 'vehicle.lock') {
-    return {
-      lockState: 'locked',
-      authorization: '已授权'
-    }
-  }
-
-  if (meta.name === 'vehicle.trunk') {
-    return {
-      trunkOpen: !current.trunkOpen
-    }
-  }
-
-  if (meta.name === 'vehicle.find') {
-    return {
-      recentSpeakerPreset: '寻车提醒',
-      speakerStatus: '执行寻车中'
-    }
-  }
-
-  if (meta.name === 'climate.switch') {
-    return {
-      climateOn: typeof payload.enabled === 'boolean' ? payload.enabled : !current.climateOn
-    }
-  }
-
-  if (meta.name === 'climate.temperature') {
-    return {
-      climateOn: true,
-      targetTemp: payload.targetTemp || current.targetTemp
-    }
-  }
-
-  if (meta.name === 'ambient.mode') {
-    return {
-      ambientOn: true,
-      ambientMode: payload.mode || current.ambientMode,
-      ambientColor: payload.color || current.ambientColor,
-      ambientBrightness: payload.brightness || current.ambientBrightness
-    }
-  }
-
-  if (meta.name === 'ambient.color') {
-    return {
-      ambientOn: true,
-      ambientColor: payload.color || current.ambientColor
-    }
-  }
-
-  if (meta.name === 'ambient.brightness') {
-    return {
-      ambientOn: true,
-      ambientBrightness: typeof payload.brightness === 'number'
-        ? payload.brightness
-        : current.ambientBrightness
-    }
-  }
-
-  if (meta.name === 'ambient.switch') {
-    return {
-      ambientOn: typeof payload.enabled === 'boolean' ? payload.enabled : !current.ambientOn
-    }
-  }
-
-  if (meta.name === 'ambient.zone') {
-    return {
-      ambientZone: payload.zone || current.ambientZone
-    }
-  }
-
-  if (meta.name === 'ambient.linkage') {
-    return {
-      ambientLinkage: mergeSmartLinkageConfig(current.ambientLinkage, payload.smartLinkage || {})
-    }
-  }
-
-  if (meta.name === 'speaker.play') {
-    return {
-      speakerStatus: '播放中',
-      recentSpeakerPreset: payload.preset || current.recentSpeakerPreset,
-      latency: payload.live ? '84ms' : '62ms'
-    }
-  }
-
-  if (meta.name === 'speaker.stop') {
-    return {
-      speakerStatus: '空闲中'
-    }
-  }
-
-  if (meta.name === 'speaker.volume') {
-    return {
-      speakerVolume: typeof payload.volume === 'number' ? payload.volume : current.speakerVolume
-    }
-  }
-
-  if (meta.name === 'speaker.template') {
-    return {
-      selectedVoiceTemplateId: payload.templateId || current.selectedVoiceTemplateId,
-      recentSpeakerPreset: payload.templateName || current.recentSpeakerPreset
-    }
-  }
-
-  if (meta.name === 'voice.module') {
-    return {
-      voiceModuleEnabled: typeof payload.enabled === 'boolean'
-        ? payload.enabled
-        : current.voiceModuleEnabled
-    }
-  }
-
-  if (meta.name === 'voice.rule') {
-    return {
-      voiceRules: Object.assign({}, current.voiceRules || {}, {
-        [payload.ruleKey]: typeof payload.enabled === 'boolean' ? payload.enabled : true
-      })
-    }
-  }
-
-  if (meta.name === 'voice.content') {
-    return {
-      customVoiceContent: payload.content || current.customVoiceContent,
-      recentSpeakerPreset: payload.templateName || current.recentSpeakerPreset
-    }
-  }
-
-  if (meta.name === 'speaker.sound') {
-    return {
-      speakerSound: {
-        source: payload.source || 'preset',
-        soundId: payload.soundId || '',
-        soundName: payload.soundName || current.recentSpeakerPreset,
-        fileName: payload.fileName || ''
-      },
-      recentSpeakerPreset: payload.soundName || current.recentSpeakerPreset
-    }
-  }
-
-  return {}
+function resetIncomingBuffer() {
+  incomingBuffer = new Uint8Array(0)
 }
 
-function handleIncomingValue(rawValue, source = 'notify') {
-  const decoded = decodeResponse(rawValue)
+function resetProtocolConnection(message) {
+  stopPingTimer()
+  resetIncomingBuffer()
+  updateState({
+    connected: false,
+    notifyEnabled: false,
+    lastError: message
+  })
+  updateVehicleState({ authorization: '待连接' }, {
+    type: 'disconnect',
+    event: 'vehicle.state',
+    message
+  })
+  rejectPendingCommands(message)
+  closeDeviceConnectionSilently(state.deviceId).finally(handleAutoReconnect)
+}
+
+function findFrameStart(bytes) {
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (bytes[index] === protocol.RESPONSE_SOF || bytes[index] === protocol.REQUEST_SOF) return index
+  }
+  return -1
+}
+
+function inferConfirmedState(command, requestPayload = {}) {
+  const payload = protocol.normalizeRequestPayload(command, requestPayload)
+  const result = { payload: {}, vehicleDelta: {} }
+  if (command === 'vehicle.unlock') result.vehicleDelta.lockState = 'unlocked'
+  else if (command === 'vehicle.lock') result.vehicleDelta.lockState = 'locked'
+  else if (command === 'vehicle.find') {
+    result.vehicleDelta.speakerStatus = '执行寻车中'
+    result.vehicleDelta.recentSpeakerPreset = '寻车提醒'
+  } else if (command === 'proximity.config') {
+    result.payload = Object.assign({}, payload)
+  } else if (command === 'ambient.mode') {
+    result.vehicleDelta = {
+      ambientOn: true,
+      ambientMode: payload.mode,
+      ambientColor: payload.hex,
+      ambientBrightness: payload.value
+    }
+  } else if (command === 'ambient.color') {
+    result.vehicleDelta = { ambientOn: true, ambientColor: payload.hex }
+  } else if (command === 'ambient.brightness') {
+    result.vehicleDelta = { ambientOn: true, ambientBrightness: payload.value }
+  } else if (command === 'ambient.switch') {
+    result.vehicleDelta = { ambientOn: payload.enabled }
+  } else if (command === 'ambient.zone') {
+    result.vehicleDelta = { ambientZone: payload.zone }
+  } else if (command === 'ambient.linkage' && payload.ambientLinkage) {
+    const patch = Object.assign({}, payload.ambientLinkage)
+    const rule = patch.rule
+    delete patch.rule
+    if (rule) result.vehicleDelta = { ambientLinkage: { [rule]: patch } }
+  } else if (command === 'speaker.play') {
+    result.vehicleDelta = {
+      speakerStatus: '播放中',
+      recentSpeakerPreset: payload.preset || payload.text || ''
+    }
+  } else if (command === 'speaker.stop') {
+    result.vehicleDelta = { speakerStatus: '空闲中' }
+  } else if (command === 'speaker.volume') {
+    result.vehicleDelta = { speakerVolume: payload.volume }
+  } else if (command === 'speaker.template') {
+    result.vehicleDelta = {
+      selectedVoiceTemplateId: payload.templateId,
+      recentSpeakerPreset: payload.templateName
+    }
+  } else if (command === 'voice.module') {
+    result.vehicleDelta = { voiceModuleEnabled: payload.enabled }
+  } else if (command === 'voice.rule' && payload.rule) {
+    result.vehicleDelta = { voiceRules: { [payload.rule]: payload.state } }
+  } else if (command === 'voice.content') {
+    result.vehicleDelta = {
+      customVoiceContent: payload.content,
+      recentSpeakerPreset: payload.templateName
+    }
+  } else if (command === 'speaker.sound') {
+    result.vehicleDelta = {
+      speakerSound: {
+        source: payload.source || '',
+        soundId: payload.soundId || '',
+        soundName: payload.soundName || '',
+        fileName: payload.fileName || '',
+        templateId: payload.templateId || ''
+      }
+    }
+  }
+  return result
+}
+
+function processDecodedResponse(decoded, source) {
   updateState({
     lastRxPacket: clonePacket(decoded.raw)
   })
 
-  if (decoded.seq && state.pendingCommands[decoded.seq]) {
-    const pending = state.pendingCommands[decoded.seq]
-    delete state.pendingCommands[decoded.seq]
+  const pendingKey = `${decoded.commandCode}:${decoded.subCommand}`
+  const pending = state.pendingCommands[pendingKey]
+  if (decoded.type === 'response' && !pending) {
+    const activePendingKey = Object.keys(state.pendingCommands)[0]
+    const activePending = activePendingKey ? state.pendingCommands[activePendingKey] : null
+    if (activePending) {
+      delete state.pendingCommands[activePendingKey]
+      clearTimeout(activePending.timer)
+      const mismatchError = new Error('设备回复与当前请求不一致')
+      mismatchError.code = 'COMMAND_MISMATCH'
+      activePending.reject(mismatchError)
+      appendLog('error', 'RX 命令不匹配', `${decoded.command}，等待 ${activePending.command}`)
+      resetProtocolConnection('设备回包与当前命令不一致，蓝牙通道已重置')
+    } else {
+      appendLog('warn', '忽略迟到回包', decoded.command)
+    }
+    return decoded
+  }
+
+  if (pending) {
+    if (
+      pending.commandCode !== decoded.commandCode ||
+      pending.subCommand !== decoded.subCommand ||
+      (pending.deviceIdentifierHex && pending.deviceIdentifierHex !== decoded.deviceIdentifierHex)
+    ) {
+      delete state.pendingCommands[pendingKey]
+      clearTimeout(pending.timer)
+      const mismatchError = new Error('设备回复的命令或设备标识与请求不一致')
+      mismatchError.code = 'COMMAND_MISMATCH'
+      pending.reject(mismatchError)
+      appendLog('error', 'RX 回包不匹配', decoded.command)
+      resetProtocolConnection('设备回包标识不一致，蓝牙通道已重置')
+      return decoded
+    }
+    if (decoded.ok) {
+      const inferred = inferConfirmedState(pending.command, pending.payload)
+      decoded.payload = Object.assign({}, inferred.payload, decoded.payload || {})
+      decoded.vehicleDelta = Object.assign({}, inferred.vehicleDelta, decoded.vehicleDelta || {})
+    }
+    delete state.pendingCommands[pendingKey]
     clearTimeout(pending.timer)
     if (decoded.ok) {
       pending.resolve(decoded)
     } else {
-      pending.reject(new Error(decoded.message || '设备返回失败'))
+      const commandError = new Error(decoded.message || '设备返回失败')
+      commandError.code = decoded.code
+      commandError.command = decoded.command
+      pending.reject(commandError)
     }
   }
 
@@ -559,6 +739,14 @@ function handleIncomingValue(rawValue, source = 'notify') {
     updateState({
       lastError: decoded.message
     })
+    if (decoded.code === 4 || decoded.code === 6) {
+      updateVehicleState({ authorization: '未授权' }, {
+        type: source,
+        event: 'authorization.invalid',
+        command: decoded.command,
+        message: decoded.message || '设备鉴权已失效'
+      })
+    }
     return decoded
   }
 
@@ -572,17 +760,188 @@ function handleIncomingValue(rawValue, source = 'notify') {
   return decoded
 }
 
+function handleIncomingValue(rawValue, source = 'notify') {
+  const nextBytes = rawValue instanceof Uint8Array
+    ? rawValue
+    : new Uint8Array(rawValue || new ArrayBuffer(0))
+
+  if (nextBytes.length === 0) return null
+
+  const combined = new Uint8Array(incomingBuffer.length + nextBytes.length)
+  combined.set(incomingBuffer, 0)
+  combined.set(nextBytes, incomingBuffer.length)
+  incomingBuffer = combined
+
+  if (incomingBuffer.length > MAX_INCOMING_BUFFER_SIZE) {
+    resetIncomingBuffer()
+    updateState({ lastError: '蓝牙通知数据超出接收上限' })
+    appendLog('error', 'RX 缓冲区已重置', '通知数据超过协议上限')
+    return null
+  }
+
+  let latestDecoded = null
+  while (incomingBuffer.length > 0) {
+    const frameStart = findFrameStart(incomingBuffer)
+    if (frameStart < 0) {
+      incomingBuffer = new Uint8Array(0)
+      break
+    }
+    if (frameStart > 0) incomingBuffer = incomingBuffer.slice(frameStart)
+    if (incomingBuffer.length < FRAME_HEADER_SIZE) break
+
+    const payloadLength = (incomingBuffer[9] << 8) | incomingBuffer[10]
+    if (payloadLength > MAX_FRAME_PAYLOAD_SIZE) {
+      appendLog('error', 'RX 帧长度非法', `${payloadLength} bytes`)
+      incomingBuffer = incomingBuffer.slice(1)
+      continue
+    }
+
+    const frameLength = FRAME_OVERHEAD + payloadLength
+    if (incomingBuffer.length < frameLength) break
+
+    const frame = incomingBuffer.slice(0, frameLength)
+    incomingBuffer = incomingBuffer.slice(frameLength)
+    try {
+      const decoded = decodeResponse(frame.buffer, { notify: source === 'notify' })
+      latestDecoded = processDecodedResponse(decoded, source)
+    } catch (error) {
+      const message = error.message || '蓝牙回复解析失败'
+      updateState({ lastError: message })
+      appendLog('error', 'RX 解析失败', message)
+    }
+  }
+
+  return latestDecoded
+}
+
+function rejectPendingCommands(message) {
+  const error = new Error(message)
+  if (activeWriteAbort) activeWriteAbort(error)
+  Object.keys(state.pendingCommands).forEach((pendingKey) => {
+    const pending = state.pendingCommands[pendingKey]
+    delete state.pendingCommands[pendingKey]
+    clearTimeout(pending.timer)
+    pending.reject(error)
+  })
+  while (txQueue.length > 0) {
+    txQueue.shift().reject(error)
+  }
+  while (commandResponseQueue.length > 0) {
+    commandResponseQueue.shift().reject(error)
+  }
+  txBusy = false
+}
+
+function bindCharacteristicValueWatcher() {
+  if (characteristicValueWatcherBound || typeof wx.onBLECharacteristicValueChange !== 'function') return
+  wx.onBLECharacteristicValueChange((result) => {
+    if (
+      result.deviceId === state.deviceId &&
+      normalizeBleUuid(result.serviceId) === normalizeBleUuid(state.serviceId) &&
+      normalizeBleUuid(result.characteristicId) === normalizeBleUuid(state.notifyCharacteristicId)
+    ) {
+      handleIncomingValue(result.value, 'notify')
+    }
+  })
+  characteristicValueWatcherBound = true
+}
+
+function handleUnexpectedDisconnect(result = {}) {
+  if (result.connected !== false || !state.connected || result.deviceId !== state.deviceId) return
+
+  stopPingTimer()
+  resetIncomingBuffer()
+  rejectPendingCommands('蓝牙连接已断开')
+  updateState({
+    connected: false,
+    notifyEnabled: false,
+    lastError: '蓝牙连接已断开'
+  })
+  appendLog('warn', '设备异常断开', state.deviceName || result.deviceId)
+  updateVehicleState({
+    speakerStatus: '未知',
+    authorization: '待连接'
+  }, {
+    type: 'disconnect',
+    event: 'vehicle.state',
+    message: '设备连接已断开'
+  })
+  handleAutoReconnect()
+}
+
+function bindConnectionStateWatcher() {
+  if (connectionStateWatcherBound || typeof wx.onBLEConnectionStateChange !== 'function') return
+  wx.onBLEConnectionStateChange(handleUnexpectedDisconnect)
+  connectionStateWatcherBound = true
+}
+
+function normalizeBleUuid(uuid) {
+  const normalized = String(uuid || '').replace(/-/g, '').toUpperCase()
+  if (/^[0-9A-F]{4}$/.test(normalized)) {
+    return `0000${normalized}00001000800000805F9B34FB`
+  }
+  if (/^[0-9A-F]{8}$/.test(normalized)) {
+    return `${normalized}00001000800000805F9B34FB`
+  }
+  return normalized
+}
+
+function isWritableCharacteristic(item) {
+  const properties = item && item.properties
+  return !!(properties && (properties.write || properties.writeNoResponse))
+}
+
+function isNotifiableCharacteristic(item) {
+  const properties = item && item.properties
+  return !!(properties && (properties.notify || properties.indicate))
+}
+
+function selectCommunicationCharacteristics(characteristics = []) {
+  const combined = characteristics.find((item) => (
+    isWritableCharacteristic(item) && isNotifiableCharacteristic(item)
+  ))
+  return {
+    writable: combined || characteristics.find(isWritableCharacteristic),
+    notifiable: combined || characteristics.find(isNotifiableCharacteristic)
+  }
+}
+
+function isVehicleServiceUuid(uuid) {
+  if (!uuid) {
+    return false
+  }
+  const normalized = String(uuid).replace(/-/g, '').toUpperCase()
+  const configured = String(state.serviceId || DEFAULT_SERVICE).replace(/-/g, '').toUpperCase()
+  return normalized === 'FFE0' || normalized === configured
+}
+
+function normalizeDiscoveredDevice(item = {}) {
+  const advertisedServices = Array.isArray(item.advertisServiceUUIDs)
+    ? item.advertisServiceUUIDs.slice()
+    : []
+  return {
+    deviceId: item.deviceId,
+    localName: item.localName || '',
+    name: item.localName || item.name || '未命名设备',
+    RSSI: item.RSSI,
+    advertisServiceUUIDs: advertisedServices,
+    isVehicleCandidate: !!item.isVehicleCandidate || advertisedServices.some(isVehicleServiceUuid)
+  }
+}
+
 function dedupeDevices(devices) {
   const map = new Map()
   devices.forEach((item) => {
     if (!item.deviceId) {
       return
     }
-    map.set(item.deviceId, {
-      deviceId: item.deviceId,
-      name: item.name || item.localName || '未命名设备',
-      RSSI: item.RSSI
-    })
+    const previous = map.get(item.deviceId) || {}
+    const normalized = normalizeDiscoveredDevice(Object.assign({}, previous, item, {
+      localName: item.localName || previous.localName,
+      advertisServiceUUIDs: item.advertisServiceUUIDs || previous.advertisServiceUUIDs,
+      isVehicleCandidate: !!item.isVehicleCandidate || !!previous.isVehicleCandidate
+    }))
+    map.set(item.deviceId, normalized)
   })
   return sortDevicesBySignal(Array.from(map.values()))
 }
@@ -638,13 +997,6 @@ function getHealthLabel(rssi) {
   return '状态正常'
 }
 
-function getMockDevices() {
-  return [
-    { deviceId: 'mock-catbox-pro', name: '猫哥车盒 Pro', RSSI: -58 },
-    { deviceId: 'mock-catbox-lite', name: '猫哥车盒 Lite', RSSI: -66 }
-  ]
-}
-
 function resolveDeviceLabel(deviceId, fallbackName) {
   const found = state.discoveredDevices.find((item) => item.deviceId === deviceId)
   return fallbackName || (found && found.name) || state.deviceName || '未知设备'
@@ -658,6 +1010,34 @@ function wrapWxApi(executor, fallback) {
   return new Promise((resolve, reject) => {
     executor(resolve, reject)
   })
+}
+
+function formatBleError(error, fallback = '蓝牙操作失败') {
+  const errCode = Number(error && error.errCode)
+  const messages = {
+    10000: '蓝牙适配器未初始化',
+    10001: '系统蓝牙未开启或暂不可用',
+    10002: '没有找到该蓝牙设备',
+    10003: '设备连接失败，请靠近车盒后重试',
+    10004: '设备未提供车盒蓝牙服务',
+    10005: '设备缺少可写入或通知特征',
+    10006: '当前蓝牙连接已断开',
+    10007: '设备特征不支持该操作',
+    10008: '系统蓝牙异常，请重启蓝牙后重试',
+    10009: '当前系统版本不支持 BLE',
+    10012: '连接车盒超时，请靠近设备后重试',
+    10013: '蓝牙数据格式无效'
+  }
+  const message = messages[errCode]
+    || (error && (error.message || error.errMsg))
+    || fallback
+  return errCode && !String(message).includes(`${errCode}`)
+    ? `${message}（${errCode}）`
+    : String(message)
+}
+
+function waitForBle(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function ensureBluetoothPermission() {
@@ -703,11 +1083,16 @@ function ensureBluetoothPermission() {
 function initBle() {
   loadBleConfig()
   loadLastDevice()
-  appendLog('info', '初始化蓝牙', '检查权限并准备打开适配器')
-  
-  if (state.mockEnabled && !supportsWxBle()) {
-    return openAdapter().then(() => getBleStatus())
+  scopeLegacyCredentialsToLastDevice()
+  try {
+    const secret = getDeviceSecretHex()
+    updateState({ encryptionKeyHex: secret })
+    setProtocolConfig({ encryptionKeyHex: secret })
+  } catch (error) {
+    updateState({ encryptionType: ENCRYPTION_TYPES.none, encryptionKeyHex: '' })
+    setProtocolConfig({ encryptionType: ENCRYPTION_TYPES.none, encryptionKeyHex: '' })
   }
+  appendLog('info', '初始化蓝牙', '检查权限并准备打开适配器')
 
   return ensureBluetoothPermission()
     .then(() => openAdapter())
@@ -727,48 +1112,41 @@ function openAdapter() {
     (resolve, reject) => {
       wx.openBluetoothAdapter({
         success: () => {
+          bindConnectionStateWatcher()
           updateState({
             adapterReady: true,
-            mockMode: false,
             lastError: ''
           })
           appendLog('success', '蓝牙适配器就绪', '微信 BLE API 可用')
           resolve(getBleStatus())
         },
         fail: (error) => {
+          const message = formatBleError(error, '蓝牙适配器不可用')
           updateState({
             adapterReady: false,
             connected: false,
-            lastError: error.errMsg || '蓝牙适配器不可用'
+            lastError: message
           })
-          appendLog('error', '蓝牙适配器失败', error.errMsg || '蓝牙适配器不可用')
+          appendLog('error', '蓝牙适配器失败', message)
           reject(error)
         }
       })
     },
     () => {
-      if (!state.mockEnabled) {
-        updateState({
-          adapterReady: false,
-          connected: false,
-          lastError: '当前环境不支持 BLE，且已关闭 Mock 模式'
-        })
-        appendLog('warn', 'Mock 模式已关闭', '请在支持微信 BLE 的环境中调试')
-        return Promise.reject(new Error('当前环境不支持 BLE，且已关闭 Mock 模式'))
-      }
       updateState({
-        adapterReady: true,
-        mockMode: true,
-        lastError: '',
-        discoveredDevices: getMockDevices()
+        adapterReady: false,
+        connected: false,
+        lastError: '当前环境不支持微信 BLE API'
       })
-      appendLog('info', '进入 Mock 模式', '当前环境不支持微信 BLE API')
-      return getBleStatus()
+      return Promise.reject(new Error('当前环境不支持微信 BLE API'))
     }
   )
 }
 
 function closeAdapter() {
+  clearReconnectSchedule(true)
+  resetIncomingBuffer()
+  rejectPendingCommands('蓝牙适配器已关闭')
   return wrapWxApi(
     (resolve) => {
       wx.closeBluetoothAdapter({
@@ -805,12 +1183,9 @@ function startDiscovery() {
           })
           if (!state.discoveryWatcherBound && typeof wx.onBluetoothDeviceFound === 'function') {
             wx.onBluetoothDeviceFound((result) => {
-              let shouldAutoConnect = false
-              let targetDevice = null
-
               const newDevices = (result.devices || []).map((item) => {
                 // 如果没有名字，尝试通过其他信息或者提供一个更友好的默认值
-                let deviceName = item.name || item.localName
+                let deviceName = item.localName || item.name
                 if (!deviceName) {
                   // 如果存在制造商数据，很多时候里面包含了设备特定标识
                   deviceName = '未知设备 ' + item.deviceId.slice(-4)
@@ -818,16 +1193,12 @@ function startDiscovery() {
 
                 const deviceRecord = {
                   deviceId: item.deviceId,
+                  localName: item.localName || '',
                   name: deviceName,
-                  RSSI: item.RSSI
+                  RSSI: item.RSSI,
+                  advertisServiceUUIDs: item.advertisServiceUUIDs || [],
+                  isVehicleCandidate: (item.advertisServiceUUIDs || []).some(isVehicleServiceUuid)
                 }
-
-                // 检查是否是上次连接过的设备，如果是，并且开启了自动重连，则标记
-                if (state.autoReconnect && state.lastDevice && state.lastDevice.deviceId === item.deviceId && !state.connected) {
-                  shouldAutoConnect = true
-                  targetDevice = deviceRecord
-                }
-
                 return deviceRecord
               })
 
@@ -839,18 +1210,6 @@ function startDiscovery() {
               updateState({
                 discoveredDevices: devices
               })
-
-              // 如果发现了上次的设备，主动去连
-              if (shouldAutoConnect && targetDevice) {
-                appendLog('info', '发现历史设备', '触发自动重连: ' + targetDevice.name)
-                stopDiscovery() // 找到就停扫，省电防干扰
-                connectDevice({
-                  deviceId: targetDevice.deviceId,
-                  name: targetDevice.name
-                }).catch(() => {
-                  appendLog('warn', '自动重连失败', targetDevice.name)
-                })
-              }
             })
             updateState({
               discoveryWatcherBound: true
@@ -869,23 +1228,17 @@ function startDiscovery() {
           })
         },
         fail: (error) => {
+          const message = formatBleError(error, '搜索蓝牙设备失败')
           updateState({
             scanning: false,
-            lastError: error.errMsg || '搜索蓝牙设备失败'
+            lastError: message
           })
           reject(error)
         }
       })
     },
     () => {
-      updateState({
-        adapterReady: true,
-        scanning: true,
-        mockMode: true,
-        discoveredDevices: getMockDevices(),
-        lastError: ''
-      })
-      return getDiscoveredDevices()
+      return Promise.reject(new Error('当前环境不支持微信 BLE API'))
     }
   )
 }
@@ -903,7 +1256,6 @@ function stopDiscovery() {
     },
     () => {
       updateState({ scanning: false })
-      appendLog('info', '停止搜索', 'Mock 搜索已结束')
       return getDiscoveredDevices()
     }
   )
@@ -931,38 +1283,46 @@ function closeDeviceConnectionSilently(deviceId) {
 }
 
 async function resolveCommunicationChannel(deviceId, services = []) {
-  const configuredServiceId = (state.serviceId || '').toLowerCase()
-  const prioritized = []
-  const fallback = []
-
-  services.forEach((service) => {
-    if (!service || !service.uuid) {
-      return
-    }
-
-    if (service.uuid.toLowerCase() === configuredServiceId) {
-      prioritized.push(service)
-      return
-    }
-
-    fallback.push(service)
+  const candidates = services.filter((service) => {
+    return service && isVehicleServiceUuid(service.uuid)
   })
 
-  const candidates = [...prioritized, ...fallback]
+  if (candidates.length === 0) {
+    throw new Error('当前设备不是车盒协议设备，请选择带 FFE0 服务的设备')
+  }
+
   let lastChannelError = null
 
   for (const service of candidates) {
     try {
-      const characteristics = await getDeviceCharacteristics(deviceId, service.uuid)
-      const writable = characteristics.find((item) => item.properties && item.properties.write)
-      const notifiable = characteristics.find((item) => item.properties && (item.properties.notify || item.properties.indicate))
+      let characteristics = []
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        characteristics = await getDeviceCharacteristics(deviceId, service.uuid)
+        const hasWritable = characteristics.some(isWritableCharacteristic)
+        const hasNotifiable = characteristics.some(isNotifiableCharacteristic)
+        if (hasWritable && hasNotifiable) break
+        if (attempt < 3) await waitForBle(attempt * 180)
+      }
+      const { writable, notifiable } = selectCommunicationCharacteristics(characteristics)
+
+      if (!writable || !notifiable) {
+        lastChannelError = new Error('当前设备不是车盒协议设备，请选择带 FFE0 服务的设备')
+        continue
+      }
 
       if (writable && notifiable) {
+        const discoveredDevices = state.discoveredDevices.map((item) => {
+          if (item.deviceId !== deviceId) {
+            return item
+          }
+          return Object.assign({}, item, { isVehicleCandidate: true })
+        })
         updateState({
           serviceId: service.uuid,
           writeCharacteristicId: writable.uuid,
           notifyCharacteristicId: notifiable.uuid,
-          characteristics
+          characteristics,
+          discoveredDevices
         })
         return {
           serviceId: service.uuid,
@@ -982,28 +1342,46 @@ async function resolveCommunicationChannel(deviceId, services = []) {
   throw new Error('未找到可写入且支持通知的蓝牙通道')
 }
 
-function connectDevice(options = {}) {
+async function discoverVehicleServices(deviceId) {
+  let services = []
+  let lastError = null
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      services = await getDeviceServices(deviceId)
+      if (services.some((service) => service && isVehicleServiceUuid(service.uuid))) {
+        return services
+      }
+    } catch (error) {
+      lastError = error
+    }
+    if (attempt < 3) await waitForBle(attempt * 220)
+  }
+  if (!services.length && lastError) throw lastError
+  return services
+}
+
+function connectDeviceNow(options = {}) {
   const { deviceId = state.deviceId, name } = options
 
   return wrapWxApi(
     (resolve, reject) => {
-      wx.createBLEConnection({
+      let connectionAttempt = 0
+      const createConnection = () => wx.createBLEConnection({
         deviceId,
         timeout: 10000,
         success: () => {
+          resetIncomingBuffer()
           appendLog('info', '开始连接设备', resolveDeviceLabel(deviceId, name))
           updateState({
             connected: true,
             deviceId,
             deviceName: resolveDeviceLabel(deviceId, name),
+            mtu: DEFAULT_MTU,
+            writeChunkSize: DEFAULT_WRITE_CHUNK_SIZE,
             lastSync: nowTime(),
             lastError: ''
           })
-          saveLastDevice({
-            deviceId,
-            name: resolveDeviceLabel(deviceId, name)
-          })
-          getDeviceServices(deviceId)
+          discoverVehicleServices(deviceId)
             .then((services) => {
               if (!services.length) {
                 throw new Error('未发现蓝牙服务')
@@ -1013,110 +1391,209 @@ function connectDevice(options = {}) {
             })
             .then((channel) => enableNotify(deviceId, channel.serviceId, channel.notifyCharacteristicId))
             .then(() => {
-              // 连接建立并监听特征值后，主动触发握手逻辑 (如果需要验证安全，此处可以改为先下发 auth.login，等待回执后再视为真正可用)
-              appendLog('success', '设备通道建立成功', resolveDeviceLabel(deviceId, name))
-              // [Auth] 触发鉴权流程
-              return triggerAuthLogin(deviceId)
-            })
-            .then(() => {
-                appendLog('success', '鉴权通过', '已取得设备控制权')
-                startPingTimer()
-                updateVehicleState({}, {
-                  type: 'connect',
-                  event: 'vehicle.state',
-                  message: '设备已连接并鉴权'
-                })
-                resolve(getBleStatus())
+              return new Promise((resolve) => {
+                if (typeof wx.setBLEMTU === 'function') {
+                  wx.setBLEMTU({
+                    deviceId,
+                    mtu: PREFERRED_MTU,
+                    success: (res) => {
+                      appendLog('info', 'MTU 协商成功', `${res.mtu || PREFERRED_MTU} bytes`)
+                      updateState({
+                        mtu: res.mtu || PREFERRED_MTU,
+                        writeChunkSize: Math.max(DEFAULT_WRITE_CHUNK_SIZE, (res.mtu || PREFERRED_MTU) - 3)
+                      })
+                      resolve()
+                    },
+                    fail: (err) => {
+                      appendLog('info', 'MTU 使用默认值', err.errMsg || 'set mtu failed')
+                      resolve()
+                    }
+                  })
+                } else {
+                  appendLog('info', 'MTU 使用默认值', 'set mtu not supported')
+                  resolve()
+                }
               })
-              .catch((error) => {
-                stopPingTimer()
-                updateState({
-                  connected: false,
-                  notifyEnabled: false,
-                  lastError: (error && error.errMsg) || error.message || '设备连接后初始化失败'
-                })
+            })
+            .then(() => triggerAuthLogin(deviceId))
+            .then((authResult) => {
+              const probeReasons = new Set(['unbound', 'different-device', 'missing-secret'])
+              if (!authResult.authorized && probeReasons.has(authResult.reason)) {
+                return sendCommand('system.ping').then(() => authResult)
+              }
+              return authResult
+            })
+            .then((authResult) => {
+              clearReconnectSchedule(true)
+              const authorized = !!(authResult && authResult.authorized)
+              appendLog('success', '设备通道建立成功', resolveDeviceLabel(deviceId, name))
+              saveLastDevice({
+                deviceId,
+                name: resolveDeviceLabel(deviceId, name)
+              })
+              appendLog(
+                authorized ? 'success' : 'info',
+                authorized ? '鉴权通过' : '设备待绑定',
+                authorized ? '已取得设备控制权' : '蓝牙通道已建立，请完成车盒绑定'
+              )
+              startPingTimer()
+              updateVehicleState({}, {
+                type: 'connect',
+                event: 'vehicle.state',
+                message: authorized ? '设备已连接并鉴权' : '设备已连接，等待绑定'
+              })
+              resolve(getBleStatus())
+            })
+            .catch((error) => {
+              const message = formatBleError(error, '设备连接后初始化失败')
+              stopPingTimer()
+              updateState({
+                connected: false,
+                notifyEnabled: false,
+                lastError: message
+              })
               appendLog('error', '连接后初始化失败', state.lastError)
               closeDeviceConnectionSilently(deviceId).finally(() => reject(error))
             })
         },
         fail: (error) => {
+          const errCode = Number(error && error.errCode)
+          const retryDelay = CONNECTION_RETRY_DELAYS[connectionAttempt]
+          if (RETRYABLE_CONNECTION_ERROR_CODES.has(errCode) && retryDelay !== undefined) {
+            connectionAttempt += 1
+            const retryMessage = `系统建链失败，${retryDelay}ms 后进行第 ${connectionAttempt + 1} 次尝试`
+            updateState({
+              connected: false,
+              notifyEnabled: false,
+              lastError: retryMessage
+            })
+            appendLog('warn', '蓝牙连接自动重试', `${retryMessage}（${errCode}）`)
+            closeDeviceConnectionSilently(deviceId).finally(() => {
+              setTimeout(createConnection, retryDelay)
+            })
+            return
+          }
+          const message = formatBleError(error, '连接蓝牙设备失败')
           updateState({
             connected: false,
-            lastError: error.errMsg || '连接蓝牙设备失败'
+            lastError: message
           })
-          appendLog('error', '设备连接失败', error.errMsg || resolveDeviceLabel(deviceId, name))
-          handleAutoReconnect()
+          appendLog('error', '设备连接失败', message)
           reject(error)
         }
       })
+      createConnection()
     },
     () => {
-      updateState({
-        adapterReady: true,
-        connected: true,
-        mockMode: true,
-        deviceId: deviceId || 'mock-catbox-pro',
-        deviceName: resolveDeviceLabel(deviceId, name) || '猫哥车盒 Mock',
-        serviceId: DEFAULT_SERVICE,
-        writeCharacteristicId: DEFAULT_WRITE_CHARACTERISTIC,
-        notifyCharacteristicId: DEFAULT_NOTIFY_CHARACTERISTIC,
-        services: [{ uuid: DEFAULT_SERVICE, isPrimary: true }],
-        characteristics: [
-          { uuid: DEFAULT_WRITE_CHARACTERISTIC, properties: { write: true } },
-          { uuid: DEFAULT_NOTIFY_CHARACTERISTIC, properties: { notify: true } }
-        ],
-        notifyEnabled: true,
-        lastSync: nowTime(),
-        lastError: ''
-      })
-      appendLog('success', 'Mock 设备已连接', state.deviceName)
-      saveLastDevice({
-        deviceId: state.deviceId,
-        name: state.deviceName
-      })
-      // 模拟握手
-      return triggerAuthLogin(state.deviceId).then(() => {
-        startPingTimer()
-        updateVehicleState({}, {
-          type: 'connect',
-          event: 'vehicle.state',
-          message: 'Mock 设备已连接'
-        })
-        return getBleStatus()
-      })
+      return Promise.reject(new Error('当前环境不支持微信 BLE API'))
     }
   )
 }
 
-function triggerAuthLogin(deviceId) {
-  return new Promise((resolve, reject) => {
-    const storage = getStorage()
-    const token = storage ? storage.getStorageSync('bluetoothMini.masterToken') : ''
+function connectDevice(options = {}) {
+  const deviceId = options.deviceId || state.deviceId
+  if (!deviceId) {
+    return Promise.reject(new Error('未选择要连接的蓝牙设备'))
+  }
 
-    if (!token) {
-      updateVehicleState({ authorization: '未授权' })
-      reject(new Error('未找到绑定凭证，请先完成设备绑定'))
-      return
-    }
+  if (connectionTask) {
+    if (deviceId === connectingDeviceId) return connectionTask
+    return Promise.reject(new Error('正在连接其他蓝牙设备，请稍候'))
+  }
 
-    sendCommand('auth.login', { token, timestamp: Date.now() })
-      .then((result) => {
-        if (result && result.vehicleDelta && result.vehicleDelta.authorization) {
-          updateVehicleState({ authorization: result.vehicleDelta.authorization })
-        } else {
-          updateVehicleState({ authorization: '已授权' })
+  if (state.connected) {
+    if (deviceId !== state.deviceId) return Promise.reject(new Error('请先断开当前蓝牙设备'))
+    if (isAuthorized()) return Promise.resolve(getBleStatus())
+    clearReconnectSchedule(false)
+    connectingDeviceId = deviceId
+    connectionTask = triggerAuthLogin(deviceId).then(() => getBleStatus())
+  } else {
+    clearReconnectSchedule(false)
+    connectingDeviceId = deviceId
+    if (!state.adapterReady || state.scanning) {
+      connectionTask = Promise.resolve().then(async () => {
+        if (!state.adapterReady) await initBle()
+        if (state.scanning) {
+          await stopDiscovery()
+          await waitForBle(120)
         }
-        resolve()
-      })
-      .catch((err) => {
-        updateVehicleState({ authorization: '未授权' })
-        closeDeviceConnectionSilently(deviceId).finally(() => reject(err))
-      })
-  })
+      }).then(() => connectDeviceNow(Object.assign({}, options, { deviceId })))
+    } else {
+      connectionTask = connectDeviceNow(Object.assign({}, options, { deviceId }))
+    }
+  }
+  connectionTask.then(
+    () => {
+      connectionTask = null
+      connectingDeviceId = ''
+    },
+    () => {
+      connectionTask = null
+      connectingDeviceId = ''
+    }
+  )
+  return connectionTask
+}
+
+function triggerAuthLogin(deviceId) {
+  const storage = getStorage()
+  const boundDeviceId = storage ? String(storage.getStorageSync(BOUND_DEVICE_STORAGE_KEY) || '') : ''
+  if (boundDeviceId && boundDeviceId !== deviceId) {
+    updateState({ encryptionKeyHex: '' })
+    setProtocolConfig({ encryptionKeyHex: '' })
+    updateVehicleState({ authorization: '未授权' })
+    appendLog('info', '等待绑定', '当前车盒与已保存凭证不匹配')
+    return Promise.resolve({ authorized: false, reason: 'different-device' })
+  }
+  const token = storage ? storage.getStorageSync(MASTER_TOKEN_STORAGE_KEY) : ''
+
+  if (!token) {
+    updateVehicleState({ authorization: '未授权' })
+    appendLog('info', '等待绑定', '未找到绑定凭证，跳过自动鉴权')
+    return Promise.resolve({ authorized: false, reason: 'unbound' })
+  }
+
+  try {
+    const secret = getDeviceSecretHex(deviceId)
+    updateState({ encryptionKeyHex: secret })
+    setProtocolConfig({ encryptionKeyHex: secret })
+  } catch (error) {
+    if (storage && typeof storage.removeStorageSync === 'function') {
+      storage.removeStorageSync(MASTER_TOKEN_STORAGE_KEY)
+    }
+    updateVehicleState({ authorization: '未授权' })
+    appendLog('warn', '绑定凭证已失效', '设备配对密钥缺失，请重新绑定车盒')
+    return Promise.resolve({ authorized: false, reason: 'missing-secret' })
+  }
+
+  return requestAuthChallenge('login')
+    .then((challengePayload) => {
+      return sendCommand('authLogin', buildChallengeProofPayload('login', challengePayload, { token, deviceId }))
+    })
+    .then((result) => {
+      const authorization = result && result.vehicleDelta && result.vehicleDelta.authorization
+      updateVehicleState({ authorization: authorization || '已授权' })
+      return { authorized: true }
+    })
+    .catch((err) => {
+      updateVehicleState({ authorization: '未授权' })
+      if (!state.connected) return Promise.reject(err)
+      if (err && (err.code === 4 || err.code === 6)) clearMasterToken()
+      appendLog('warn', '自动鉴权未通过', err && err.message ? err.message : '请重新连接或重新绑定')
+      return { authorized: false, reason: 'login-failed', error: err }
+    })
 }
 
 let reconnectTimer = null
 let reconnectCount = 0
+
+function clearReconnectSchedule(resetCount = false) {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
+  }
+  if (resetCount) reconnectCount = 0
+}
 
 function handleAutoReconnect() {
   if (!state.autoReconnect || state.connected || !state.lastDevice) {
@@ -1135,21 +1612,29 @@ function handleAutoReconnect() {
 
   if (reconnectTimer) clearTimeout(reconnectTimer)
   reconnectTimer = setTimeout(() => {
+    reconnectTimer = null
     connectDevice({
       deviceId: state.lastDevice.deviceId,
       name: state.lastDevice.name
     }).then(() => {
       reconnectCount = 0
     }).catch(() => {
-      // failed again, handled inside connectDevice
+      handleAutoReconnect()
     })
   }, backoff)
 }
 
 function disconnectDevice() {
+  clearReconnectSchedule(true)
+  resetIncomingBuffer()
   return wrapWxApi(
     (resolve) => {
       stopPingTimer()
+      rejectPendingCommands('设备已主动断开')
+      updateState({
+        connected: false,
+        notifyEnabled: false
+      })
       wx.closeBLEConnection({
         deviceId: state.deviceId,
         complete: () => {
@@ -1159,7 +1644,8 @@ function disconnectDevice() {
           })
           appendLog('info', '设备已断开', state.deviceName)
           updateVehicleState({
-            speakerStatus: '空闲中'
+            speakerStatus: '未知',
+            authorization: '待连接'
           }, {
             type: 'disconnect',
             event: 'vehicle.state',
@@ -1175,9 +1661,9 @@ function disconnectDevice() {
         connected: false,
         notifyEnabled: false
       })
-      appendLog('info', 'Mock 设备已断开', state.deviceName)
       updateVehicleState({
-        speakerStatus: '空闲中'
+        speakerStatus: '未知',
+        authorization: '待连接'
       }, {
         type: 'disconnect',
         event: 'vehicle.state',
@@ -1195,10 +1681,8 @@ function getDeviceServices(deviceId = state.deviceId) {
         deviceId,
         success: (result) => {
           const services = result.services || []
-          const primary = services.find((item) => item.isPrimary) || services[0]
           updateState({
-            services,
-            serviceId: (primary && primary.uuid) || state.serviceId
+            services
           })
           resolve(services)
         },
@@ -1211,12 +1695,7 @@ function getDeviceServices(deviceId = state.deviceId) {
       })
     },
     () => {
-      const services = [{ uuid: DEFAULT_SERVICE, isPrimary: true }]
-      updateState({
-        services,
-        serviceId: DEFAULT_SERVICE
-      })
-      return services
+      return Promise.reject(new Error('当前环境不支持微信 BLE API'))
     }
   )
 }
@@ -1229,8 +1708,7 @@ function getDeviceCharacteristics(deviceId = state.deviceId, serviceId = state.s
         serviceId,
         success: (result) => {
           const characteristics = result.characteristics || []
-          const writable = characteristics.find((item) => item.properties && item.properties.write)
-          const notifiable = characteristics.find((item) => item.properties && (item.properties.notify || item.properties.indicate))
+          const { writable, notifiable } = selectCommunicationCharacteristics(characteristics)
 
           updateState({
             characteristics,
@@ -1248,22 +1726,13 @@ function getDeviceCharacteristics(deviceId = state.deviceId, serviceId = state.s
       })
     },
     () => {
-      const characteristics = [
-        { uuid: DEFAULT_WRITE_CHARACTERISTIC, properties: { write: true } },
-        { uuid: DEFAULT_NOTIFY_CHARACTERISTIC, properties: { notify: true } }
-      ]
-      updateState({
-        characteristics,
-        serviceId,
-        writeCharacteristicId: DEFAULT_WRITE_CHARACTERISTIC,
-        notifyCharacteristicId: DEFAULT_NOTIFY_CHARACTERISTIC
-      })
-      return characteristics
+      return Promise.reject(new Error('当前环境不支持微信 BLE API'))
     }
   )
 }
 
 function setActiveChannel(config = {}) {
+  resetIncomingBuffer()
   updateState({
     serviceId: config.serviceId || state.serviceId,
     writeCharacteristicId: config.writeCharacteristicId || state.writeCharacteristicId,
@@ -1277,7 +1746,9 @@ function setBleConfig(config = {}) {
   applyBleConfig(config)
   setProtocolConfig({
     version: state.protocolVersion,
-    frameMode: state.frameMode
+    frameMode: state.frameMode,
+    encryptionType: state.encryptionType,
+    encryptionKeyHex: state.encryptionKeyHex
   })
   saveBleConfig()
   return getBleStatus()
@@ -1297,15 +1768,7 @@ function enableNotify(deviceId = state.deviceId, serviceId = state.serviceId, ch
             lastError: ''
           })
           appendLog('success', '通知订阅成功', characteristicId)
-          wx.onBLECharacteristicValueChange((result) => {
-            if (
-              result.deviceId === state.deviceId &&
-              result.serviceId === state.serviceId &&
-              result.characteristicId === state.notifyCharacteristicId
-            ) {
-              handleIncomingValue(result.value, 'notify')
-            }
-          })
+          bindCharacteristicValueWatcher()
           resolve(getBleStatus())
         },
         fail: (error) => {
@@ -1319,12 +1782,7 @@ function enableNotify(deviceId = state.deviceId, serviceId = state.serviceId, ch
       })
     },
     () => {
-      updateState({
-        notifyEnabled: true,
-        lastError: ''
-      })
-      appendLog('success', 'Mock 通知订阅成功', characteristicId)
-      return getBleStatus()
+      return Promise.reject(new Error('当前环境不支持微信 BLE API'))
     }
   )
 }
@@ -1350,7 +1808,6 @@ function disableNotify(deviceId = state.deviceId, serviceId = state.serviceId, c
       updateState({
         notifyEnabled: false
       })
-      appendLog('info', 'Mock 通知已关闭', characteristicId)
       return getBleStatus()
     }
   )
@@ -1374,7 +1831,7 @@ function getConnectionHealth() {
     tone: getHealthTone(rssi),
     label: getHealthLabel(rssi),
     rssiText: typeof rssi === 'number' ? `${rssi} dBm` : '-- dBm',
-    modeText: state.mockMode ? 'Mock 模式' : '真实蓝牙',
+    modeText: '真实蓝牙',
     syncText: state.lastSync || '--:--',
     detail: state.lastError || (state.notifyEnabled ? '通知通道已工作' : '通知通道待开启')
   }
@@ -1392,7 +1849,6 @@ function getBleStatus() {
     adapterReady: state.adapterReady,
     scanning: state.scanning,
     connected: state.connected,
-    mockMode: state.mockMode,
     deviceId: state.deviceId,
     deviceName: state.deviceName,
     serviceId: state.serviceId,
@@ -1400,9 +1856,10 @@ function getBleStatus() {
     notifyCharacteristicId: state.notifyCharacteristicId,
     protocolVersion: state.protocolVersion || getProtocolConfig().version,
     frameMode: state.frameMode || getProtocolConfig().frameMode,
-    mockEnabled: state.mockEnabled,
     autoReconnect: state.autoReconnect,
     notifyEnabled: state.notifyEnabled,
+    mtu: state.mtu,
+    writeChunkSize: state.writeChunkSize,
     lastSync: state.lastSync,
     lastError: state.lastError,
     discoveredCount: state.discoveredDevices.length,
@@ -1410,102 +1867,162 @@ function getBleStatus() {
   }
 }
 
-function createMockResponse(commandName, payload, packet) {
-  return {
-    version: 'v1',
-    seq: packet.seq,
-    type: 'notify',
-    event: 'vehicle.state',
-    code: 0,
-    message: '执行成功',
-    command: packet.command,
-    payload,
-    vehicleDelta: createMockVehicleDelta(commandName, payload)
-  }
-}
-
-function sendCommand(commandKeyOrName, payload = {}) {
-  const { command, commandCode, frame, seq } = encodeCommand(commandKeyOrName, payload)
+function sendCommandNow(commandKeyOrName, payload = {}) {
   const meta = getCommandMeta(commandKeyOrName)
+  if (!meta) {
+    return Promise.reject(new Error(`未知命令: ${String(commandKeyOrName || '')}`))
+  }
 
-  if (!state.connected && !state.mockMode) {
+  if (!state.connected) {
     appendLog('warn', '发送失败', '蓝牙未连接')
     return Promise.reject(new Error('蓝牙未连接'))
   }
 
   if (
-    meta &&
-    !state.mockMode &&
+    meta.name !== 'auth.challenge' &&
     meta.name !== 'auth.bind' &&
     meta.name !== 'auth.login' &&
     meta.name !== 'system.ping' &&
     !isAuthorized()
   ) {
-    appendLog('warn', '发送失败', `${command} 未鉴权`)
+    appendLog('warn', '发送失败', `${meta.name} 未鉴权`)
     return Promise.reject(new Error('设备未鉴权'))
   }
 
+  const { command, frame, seq, frameObject } = protocol.encodeCommand(commandKeyOrName, payload, {
+    deviceId: state.deviceId
+  })
+  const pendingKey = `${meta.messageType}:${meta.subCommand}`
+  const txGroupId = `${pendingKey}:${seq}`
+
   const task = new Promise((resolve, reject) => {
-    if (state.mockMode) {
-      appendLog('info', 'TX (Mock)', `${command} ${JSON.stringify(payload)}`)
-      const delta = createMockVehicleDelta(command, payload)
-      updateState({ lastTxPacket: JSON.parse(frame) })
-      
-      setTimeout(() => {
-        updateVehicleState(delta, {
-          type: 'response',
-          event: 'command.success',
-          command,
-          message: '指令执行成功'
-        })
-        appendLog('success', 'RX (Mock)', '执行成功')
-        resolve({ ok: true, vehicleDelta: delta })
-      }, 300)
+    const buffer = frame instanceof ArrayBuffer ? frame : (
+      typeof frame === 'string'
+        ? (typeof wx.base64ToArrayBuffer === 'function' && !frame.includes('{')
+            ? wx.base64ToArrayBuffer(frame)
+            : stringToBuffer(frame))
+        : stringToBuffer(String(frame))
+    )
+
+    if (state.pendingCommands[pendingKey]) {
+      reject(new Error('同一命令正在等待设备回执'))
       return
     }
 
-    let buffer
-    try {
-      buffer = typeof wx.base64ToArrayBuffer === 'function' && !frame.includes('{')
-        ? wx.base64ToArrayBuffer(frame)
-        : stringToBuffer(frame)
-    } catch (e) {
-      buffer = stringToBuffer(frame)
+    let pendingRequest = null
+    let fragmentedWrite = false
+    const rejectWrite = (error) => {
+      if (state.pendingCommands[pendingKey] === pendingRequest) {
+        delete state.pendingCommands[pendingKey]
+        clearTimeout(pendingRequest.timer)
+      }
+      reject(error)
+    }
+    const rejectTxGroup = (error, title) => {
+      const removedCount = removeQueuedTxGroup(txGroupId)
+      const detail = (error && (error.message || error.errMsg)) || command
+      appendLog('error', title, removedCount ? `${detail}，已取消剩余 ${removedCount} 个分片` : detail)
+      if (fragmentedWrite && state.connected) {
+        stopPingTimer()
+        resetIncomingBuffer()
+        updateState({
+          connected: false,
+          notifyEnabled: false,
+          lastError: '分包写入中断，请重新连接设备'
+        })
+        updateVehicleState({ authorization: '待连接' }, {
+          type: 'disconnect',
+          event: 'vehicle.state',
+          message: '分包写入中断，蓝牙通道已重置'
+        })
+        closeDeviceConnectionSilently(state.deviceId).finally(handleAutoReconnect)
+      }
+      rejectWrite(error)
     }
 
-    appendLog('info', 'TX', `${command} (Seq: ${seq})`)
-    updateState({ lastTxPacket: JSON.parse(frame) })
+    const timer = setTimeout(() => {
+      if (state.pendingCommands[pendingKey] !== pendingRequest) return
+      delete state.pendingCommands[pendingKey]
+      const timeoutError = new Error('等待设备回执超时')
+      timeoutError.code = 'RESPONSE_TIMEOUT'
+      appendLog('warn', 'RX 超时', `${command}，正在重新连接`)
+      pendingRequest.reject(timeoutError)
+      resetProtocolConnection('等待设备回执超时')
+    }, 3000)
+    pendingRequest = {
+      resolve,
+      reject,
+      timer,
+      command,
+      commandCode: meta.messageType,
+      subCommand: meta.subCommand,
+      deviceIdentifierHex: frameObject.deviceIdentifierHex,
+      payload
+    }
+    state.pendingCommands[pendingKey] = pendingRequest
 
-    enqueueTxTask({
-      deviceId: state.deviceId,
-      serviceId: state.serviceId,
-      characteristicId: state.writeCharacteristicId,
-      buffer,
-      commandId: command,
-      timestamp: Date.now(),
-      resolve: () => {
-        const timer = setTimeout(() => {
-          if (state.pendingCommands[seq]) {
-            delete state.pendingCommands[seq]
-            reject(new Error('等待设备回执超时'))
-          }
-        }, 3000)
+    appendLog('info', 'TX', command)
+    updateState({ lastTxPacket: clonePacket(frameObject) })
 
-        state.pendingCommands[seq] = {
-          resolve,
-          reject,
-          timer,
-          command
-        }
-      },
-      reject: (err) => {
-        appendLog('error', 'TX 失败', err.message || command)
-        reject(err)
+    const chunkSize = state.writeChunkSize || DEFAULT_WRITE_CHUNK_SIZE
+    const bufView = new Uint8Array(buffer)
+    const totalBytes = bufView.length
+    fragmentedWrite = totalBytes > chunkSize
+
+    if (totalBytes <= chunkSize) {
+      enqueueTxTask({
+        deviceId: state.deviceId,
+        serviceId: state.serviceId,
+        characteristicId: state.writeCharacteristicId,
+        buffer,
+        commandId: command,
+        groupId: txGroupId,
+        timestamp: Date.now(),
+        resolve: () => {},
+        reject: (err) => rejectTxGroup(err, 'TX 失败')
+      })
+    } else {
+      let offset = 0
+      const chunks = []
+      while (offset < totalBytes) {
+        chunks.push(bufView.slice(offset, offset + chunkSize).buffer)
+        offset += chunkSize
       }
-    })
+
+      chunks.forEach((chunkBuffer) => {
+        enqueueTxTask({
+          deviceId: state.deviceId,
+          serviceId: state.serviceId,
+          characteristicId: state.writeCharacteristicId,
+          buffer: chunkBuffer,
+          commandId: command,
+          groupId: txGroupId,
+          timestamp: Date.now(),
+          resolve: () => {},
+          reject: (err) => rejectTxGroup(err, 'TX 分包失败')
+        })
+      })
+    }
   })
 
   return task
+}
+
+function sendCommand(commandKeyOrName, payload = {}) {
+  const meta = getCommandMeta(commandKeyOrName)
+  if (!meta) return Promise.reject(new Error(`未知命令: ${String(commandKeyOrName || '')}`))
+  const commandId = meta.name
+  return new Promise((resolve, reject) => {
+    if (FLOOD_CONTROL_COMMANDS.has(commandId)) {
+      const existingIndex = commandResponseQueue.findIndex((item) => item.commandId === commandId)
+      if (existingIndex !== -1) {
+        commandResponseQueue[existingIndex].reject(new Error('指令被新指令覆盖'))
+        commandResponseQueue.splice(existingIndex, 1)
+      }
+    }
+    commandResponseQueue.push({ commandKeyOrName, payload, commandId, resolve, reject })
+    processCommandResponseQueue()
+  })
 }
 
 module.exports = {
@@ -1535,5 +2052,11 @@ module.exports = {
   getBleStatus,
   setBleConfig,
   isAuthorized,
+  requestAuthChallenge,
+  buildChallengeProofPayload,
+  setDeviceSecretHex,
+  setMasterToken,
+  clearBindingCredentials,
+  hasBindingCredentials,
   sendCommand
 }

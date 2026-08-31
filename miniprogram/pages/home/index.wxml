@@ -6,11 +6,10 @@
       <text class="feedback-banner__title">{{feedback.title}}</text>
       <text class="feedback-banner__detail">{{feedback.detail}}</text>
     </view>
-    <text class="feedback-banner__tag">{{feedback.tone === 'success' ? '回执' : (feedback.tone === 'warn' ? '提醒' : '信息')}}</text>
   </view>
 
   <view class="home-reference panel">
-    <view class="home-reference__header">
+    <view class="home-reference__header" style="padding-right: {{menuRightReserve}}px;">
       <view class="home-reference__headline">
         <text class="home-reference__eyebrow">Bluetooth Mini</text>
         <view class="home-reference__title-row">
@@ -19,41 +18,36 @@
             <view wx:else class="home-reference__avatar home-reference__avatar--text">{{vehicle.avatarText}}</view>
           </button>
           <view class="home-reference__title-copy">
-            <view class="home-reference__brand-editor">
-              <view class="home-reference__nickname-wrapper">
+            <view class="home-reference__brand-editor {{vehicle.ownerName.length > 12 ? 'home-reference__brand-editor--dense' : (vehicle.ownerName.length > 8 ? 'home-reference__brand-editor--medium' : '')}}">
+              <view class="home-reference__nickname-wrapper {{nicknameEditing ? 'home-reference__nickname-wrapper--editing' : ''}}" bindtap="beginNicknameEdit">
                 <input
+                  wx:if="{{nicknameEditing}}"
                   class="home-reference__nickname-input"
                   type="nickname"
                   maxlength="16"
                   value="{{vehicle.ownerName === '车主' ? '' : vehicle.ownerName}}"
+                  focus="{{nicknameEditing}}"
                   placeholder="微信昵称"
                   placeholder-class="home-reference__nickname-placeholder"
                   confirm-type="done"
                   bindinput="handleWechatNicknameInput"
                   bindblur="handleWechatNicknameBlur"
-                  bindconfirm="handleWechatNicknameBlur"
-                  bindchange="handleWechatNicknameBlur"
                 />
-                <text class="home-reference__nickname-measure">{{vehicle.ownerName === '车主' ? '微信昵称' : vehicle.ownerName}}</text>
+                <text wx:else class="home-reference__nickname-text">{{vehicle.ownerName === '车主' ? '微信昵称' : vehicle.ownerName}}</text>
               </view>
               <text class="home-reference__brand-suffix">的座驾</text>
             </view>
-            <text wx:if="{{!vehicle.avatarUrl || vehicle.ownerName === '车主'}}" class="home-reference__brand-tip">点头像和昵称，使用微信原生填写</text>
-          </view>
-          <view class="home-reference__theme-switch" bindtap="toggleThemeMode">
-            <text class="home-reference__theme-icon">{{themeMode === 'dark' ? '日' : '夜'}}</text>
           </view>
         </view>
       </view>
     </view>
 
-    <view class="home-reference__stats">
+    <view class="home-reference__stats" style="padding-right: {{menuRightReserve}}px;">
       <view class="home-reference__score">
-        <view class="bind-status {{keySummary.bleCount > 0 ? 'bind-status--active' : ''}}">
-          <text class="bind-status__label">授权状态</text>
+        <view class="bind-status {{keySummary.bindingReady ? 'bind-status--active' : ''}}">
           <view class="bind-status__value">
             <view class="bind-status__dot"></view>
-            <text>{{keySummary.bleCount > 0 ? '已绑定专属车盒' : '尚未绑定'}}</text>
+            <text>{{keySummary.bindingReady ? '已绑定' : '未绑定'}}</text>
           </view>
         </view>
       </view>
@@ -62,32 +56,17 @@
         <text>{{vehicle.connection === '蓝牙已连接' ? '蓝牙已连接' : '连接设备'}}</text>
         <view class="home-reference__service-arrow"></view>
       </view>
-    </view>
-
-    <view class="home-reference__score-bars">
-      <view class="home-reference__bar">
-        <text class="home-reference__bar-label">连接 {{vehicle.connection === '蓝牙已连接' ? '已连接' : '待连接'}}</text>
-        <view class="home-reference__bar-track">
-          <view class="home-reference__bar-fill {{vehicle.connection === '蓝牙已连接' ? 'home-reference__bar-fill--blue' : 'home-reference__bar-fill--dim'}}"></view>
-        </view>
-      </view>
-      <view class="home-reference__bar">
-        <text class="home-reference__bar-label">氛围 {{ambient.enabled ? sceneSummary.ambientColor : '未开启'}}</text>
-        <view class="home-reference__bar-track">
-          <view class="home-reference__bar-fill home-reference__bar-fill--green"></view>
-        </view>
+      <view class="home-reference__theme-switch" bindtap="toggleThemeMode" aria-label="切换明暗主题">
+        <text class="home-reference__theme-icon">{{themeMode === 'dark' ? '日' : '夜'}}</text>
       </view>
     </view>
 
     <view class="vehicle-stage vehicle-stage--{{heroVisual.tone}}">
-      <view class="vehicle-stage__upload" bindtap="uploadVehicleImage">
-        {{vehicle.coverImage ? '更换' : '上传'}}
+      <view class="vehicle-stage__upload" bindtap="uploadVehicleImage" aria-label="{{vehicle.coverImage ? '更换车辆图片' : '上传车辆图片'}}">
+        <view class="vehicle-stage__camera-icon">
+          <view class="vehicle-stage__camera-lens"></view>
+        </view>
       </view>
-      <view class="vehicle-stage__frame"></view>
-      <view class="vehicle-stage__halo"></view>
-      <view class="vehicle-stage__grid"></view>
-      <view class="vehicle-stage__glow"></view>
-      <view class="vehicle-stage__orb"></view>
       <view class="vehicle-stage__platform"></view>
       <view class="vehicle-stage__shadow"></view>
       <image
@@ -118,22 +97,13 @@
       </view>
     </view>
 
-    <view class="vehicle-stage__pager">
-      <text class="vehicle-stage__pager-dot vehicle-stage__pager-dot--active"></text>
-      <text class="vehicle-stage__pager-dot"></text>
-    </view>
-
-    <view class="home-reference__sync">
-      <text class="home-reference__sync-icon">更</text>
-      <text>{{vehicle.connection === '蓝牙已连接' ? '蓝牙已连接，已同步 ' + vehicle.lastSync : '蓝牙未连接，请检查权限或系统蓝牙'}}</text>
-    </view>
   </view>
 
-  <scroll-view class="home-action-strip" scroll-x="true" show-scrollbar="false">
+  <view class="home-action-strip">
     <view class="home-action-strip__row">
       <block wx:for="{{quickActions}}" wx:key="key">
         <view
-          class="home-action-item {{vehicle.connection !== '蓝牙已连接' ? 'home-action-item--disabled' : ''}}"
+          class="home-action-item {{index < quickActions.length - 1 ? 'home-action-item--divided' : ''}} {{vehicle.connection !== '蓝牙已连接' ? 'home-action-item--disabled' : ''}}"
           data-key="{{item.key}}"
           data-label="{{item.label}}"
           bindtap="handleQuickAction"
@@ -148,7 +118,7 @@
         </view>
       </block>
     </view>
-  </scroll-view>
+  </view>
 
   <view class="home-card-grid">
     <view class="home-card home-card--ambient {{!ambient.enabled ? 'home-card--ambient-off' : ''}}" bindtap="openSceneTab">
@@ -157,44 +127,23 @@
           <text class="home-card__icon">光</text>
           <text class="home-card__title">氛围灯</text>
         </view>
-        <view class="home-card__chip {{ambient.enabled ? 'home-card__chip--active' : ''}}" catchtap="toggleAmbientLight">
+        <view class="home-card__chip home-card__chip--ambient {{ambient.enabled ? 'home-card__chip--active' : ''}}" catchtap="toggleAmbientLight">
           <text>{{ambient.enabled ? '已开启' : '已关闭'}}</text>
         </view>
       </view>
-      <view class="home-card__ambient-main">
-        <view>
-          <view class="home-card__primary">{{sceneSummary.ambientBrightness}}%</view>
-          <text class="home-card__desc">亮度输出</text>
+      <view class="home-card__body">
+        <view class="home-card__value-row">
+          <text class="home-card__value">{{sceneSummary.ambientBrightness}}</text>
+          <text class="home-card__value-unit">%</text>
         </view>
-        <view class="home-card__ambient-glow"></view>
       </view>
-      <view class="home-card__ambient-tags">
-        <text class="home-card__ambient-tag">{{sceneSummary.ambientColor}}</text>
-        <text class="home-card__ambient-tag">{{sceneSummary.ambientMode}}</text>
+      <view class="home-card__footer">
+        <text class="home-card__footer-label">{{sceneSummary.ambientColor}}</text>
+        <text class="home-card__footer-value">{{sceneSummary.ambientMode}}</text>
       </view>
     </view>
 
-    <view class="home-card-stack">
-      <view class="home-card home-card--device" bindtap="openKeyTab">
-        <view class="home-card__title-row">
-          <text class="home-card__icon">触</text>
-          <text class="home-card__title">NFC</text>
-        </view>
-        <text class="home-card__minor">{{keySummary.nfcCount}} 张可用</text>
-        <text class="home-card__sub">{{keySummary.nfcCount > 0 ? '已同步门禁与贴卡启动车辆' : '点击前往绑定 NFC 卡片'}}</text>
-      </view>
-
-      <view class="home-card home-card--voice" bindtap="openVoiceTab">
-        <view class="home-card__title-row">
-          <text class="home-card__icon">声</text>
-          <text class="home-card__title">语音控制</text>
-        </view>
-        <text class="home-card__minor">{{speaker.status}}</text>
-        <text class="home-card__sub">{{speaker.recent}}</text>
-      </view>
-    </view>
-
-    <view class="home-card home-card--key home-card--wide" bindtap="openKeyTab">
+    <view class="home-card home-card--key" bindtap="openKeyTab">
       <view class="home-card__header">
         <view class="home-card__title-row">
           <text class="home-card__icon">钥</text>
@@ -202,28 +151,45 @@
         </view>
         <view class="home-card__arrow"></view>
       </view>
-      <view class="home-card__key-row">
-        <view>
-          <text class="home-card__minor">{{keySummary.bleCount}} 把可用</text>
-          <text class="home-card__sub">{{keySummary.primary}}</text>
-        </view>
-        <view class="home-card__key-badge">
-          <text>{{keySummary.protection}}</text>
+      <view class="home-card__body">
+        <view class="home-card__value-row">
+          <text class="home-card__value">{{keySummary.bleCount}}</text>
+          <text class="home-card__value-unit">把可用</text>
         </view>
       </view>
-      <view class="home-card__key-metrics">
-        <view class="home-card__key-metric">
-          <text class="home-card__key-label">BLE</text>
-          <text class="home-card__key-value">{{keySummary.bleCount}}</text>
+      <view class="home-card__footer">
+        <text class="home-card__footer-label">BLE 本机钥匙</text>
+        <text class="home-card__footer-value {{keySummary.bindingReady ? 'home-card__footer-value--ready' : ''}}">{{keySummary.bindingReady ? '已就绪' : '未绑定'}}</text>
+      </view>
+    </view>
+
+    <view class="home-card home-card--device" bindtap="openKeyTab">
+      <view class="home-card__header">
+        <view class="home-card__title-row">
+          <text class="home-card__icon">触</text>
+          <text class="home-card__title">NFC</text>
         </view>
-        <view class="home-card__key-metric">
-          <text class="home-card__key-label">NFC</text>
-          <text class="home-card__key-value">{{keySummary.nfcCount}}</text>
+      </view>
+      <view class="home-card__body">
+        <text class="home-card__value home-card__value--text">暂未开放</text>
+      </view>
+    </view>
+
+    <view class="home-card home-card--voice" bindtap="openVoiceTab">
+      <view class="home-card__header">
+        <view class="home-card__title-row">
+          <text class="home-card__icon">声</text>
+          <text class="home-card__title">语音控制</text>
         </view>
-        <view class="home-card__key-metric">
-          <text class="home-card__key-label">分享</text>
-          <text class="home-card__key-value">{{keySummary.shareCount}}</text>
-        </view>
+        <view class="home-card__arrow"></view>
+      </view>
+      <view class="home-card__body">
+        <text class="home-card__value home-card__value--text">{{speaker.status}}</text>
+        <text wx:if="{{speaker.recent !== '无'}}" class="home-card__meta">{{speaker.recent}}</text>
+      </view>
+      <view wx:if="{{speaker.latency && speaker.latency !== '--'}}" class="home-card__footer">
+        <text class="home-card__footer-label">响应延迟</text>
+        <text class="home-card__footer-value">{{speaker.latency}}</text>
       </view>
     </view>
   </view>
@@ -233,13 +199,14 @@
       <view class="device-dialog__header">
         <view class="section-title device-dialog__title">
           <text>设备选择</text>
-          <text>{{scanning ? '扫描中' : '已发现 ' + discoveredDevices.length + ' 个'}}</text>
         </view>
+      </view>
+      <view class="device-dialog__toolbar">
+        <text>{{scanning ? '扫描中' : '已发现 ' + discoveredDevices.length + ' 个'}}</text>
         <view class="device-dialog__close" bindtap="closeDeviceDialog">
           <text>关闭</text>
         </view>
       </view>
-      <view class="device-dialog__hint">点击列表项即可直接发起连接。</view>
       <scroll-view class="device-dialog__body" scroll-y="true" show-scrollbar="false" catchtouchmove="noop">
         <view wx:if="{{discoveredDevices.length}}" class="device-list">
           <block wx:for="{{discoveredDevices}}" wx:key="deviceId">
@@ -265,7 +232,7 @@
         </view>
         <view wx:else class="device-empty">
           <text class="device-empty__title">暂无可连接设备</text>
-          <text class="device-empty__desc">请确认模块已上电，并重新刷新蓝牙列表。</text>
+          <text class="device-empty__desc">请确认车盒已上电</text>
         </view>
       </scroll-view>
     </view>

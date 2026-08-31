@@ -1,1 +1,9 @@
 node_modules
+.DS_Store
+.dbg/
+.doc_work/
+logs/
+coverage/
+project.private.config.json
+__pycache__/
+*.pyc

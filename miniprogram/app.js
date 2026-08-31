@@ -2,15 +2,20 @@ const {
   defaultProfile,
   defaultKeyList,
   defaultShareRecords,
+  normalizeBleKeyConfig,
   defaultPresets,
   defaultVoiceTemplates,
   defaultVoiceRules,
   defaultCustomSoundSlots,
   defaultSmartLinkage,
+  normalizeSmartLinkage,
+  lightModes,
+  defaultAmbientColors,
+  normalizeAmbientMode,
   defaultKeyActivityFeed,
   defaultSafetyState,
   clone
-} = require('./utils/mock')
+} = require('./utils/defaults')
 const ble = require('./utils/ble')
 
 const APP_STATE_STORAGE_KEY = 'bluetoothMini.appState'
@@ -78,7 +83,16 @@ function resolveThemeMode(themePreference) {
 }
 
 function normalizeVoiceRules(rules = {}) {
-  return Object.assign({}, defaultVoiceRules, rules || {})
+  return Object.keys(defaultVoiceRules).reduce((result, key) => {
+    result[key] = typeof rules[key] === 'boolean' ? rules[key] : defaultVoiceRules[key]
+    return result
+  }, {})
+}
+
+function clampNumber(value, fallback, min, max) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.min(max, Math.max(min, Math.round(parsed)))
 }
 
 function normalizeVoiceTemplate(template = {}, index = 0) {
@@ -118,15 +132,48 @@ function normalizeCustomSoundSlots(slots = []) {
   const source = Array.isArray(slots) && slots.length ? slots : defaultCustomSoundSlots
   return defaultCustomSoundSlots.map((defaultSlot) => {
     const savedSlot = source.find((item) => item && item.id === defaultSlot.id)
-    return Object.assign({}, defaultSlot, savedSlot || {})
+    const slot = Object.assign({}, defaultSlot, savedSlot || {})
+    delete slot.keyMap
+    if (!slot.tempFilePath) {
+      slot.status = '待选择'
+      slot.transferred = false
+      slot.transferProgress = 0
+    } else if (slot.status !== '上传中') {
+      slot.status = slot.transferred ? '车盒就绪' : '本地就绪'
+      slot.transferProgress = slot.transferred ? 100 : 0
+    }
+    return slot
   })
+}
+
+function normalizeShareRecords(records = []) {
+  if (!Array.isArray(records)) return []
+  return records.map((item) => Object.assign({}, item, {
+    status: item.status === '已撤销' ? '已撤销' : '协议待接入',
+    controlReady: false
+  }))
+}
+
+function normalizeKeyRecord(key = {}, index = 0) {
+  const nextKey = Object.assign({
+    id: `key-${Date.now()}-${index}`,
+    name: `蓝牙钥匙 ${index + 1}`,
+    type: 'BLE',
+    owner: '当前账号',
+    status: '未激活'
+  }, key || {})
+  if (nextKey.type === 'BLE') {
+    nextKey.config = normalizeBleKeyConfig(nextKey.config)
+  }
+  return nextKey
 }
 
 function buildDefaultProtocolCenter() {
   return {
-    protocolVersion: 'v1',
-    frameMode: 'json',
-    mockEnabled: false,
+    protocolVersion: 'v1.2',
+    frameMode: 'simple',
+    encryptionType: 0,
+    encryptionKeyHex: '',
     autoReconnect: true,
     serviceId: '0000FFE0-0000-1000-8000-00805F9B34FB',
     writeCharacteristicId: '0000FFE1-0000-1000-8000-00805F9B34FB',
@@ -145,13 +192,7 @@ function buildDefaultDrivingSoundItems() {
 }
 
 function mergeSmartLinkageConfig(savedLinkage = {}) {
-  const defaults = clone(defaultSmartLinkage)
-  return {
-    welcome: Object.assign({}, defaults.welcome, savedLinkage.welcome || {}),
-    turnSignal: Object.assign({}, defaults.turnSignal, savedLinkage.turnSignal || {}),
-    brakeAlert: Object.assign({}, defaults.brakeAlert, savedLinkage.brakeAlert || {}),
-    speedAdaptive: Object.assign({}, defaults.speedAdaptive, savedLinkage.speedAdaptive || {})
-  }
+  return normalizeSmartLinkage(savedLinkage)
 }
 
 function buildDefaultAppState() {
@@ -195,19 +236,33 @@ function buildDefaultAppState() {
 
 function mergeAppState(savedState = {}) {
   const defaults = buildDefaultAppState()
+  const savedKeys = Array.isArray(savedState.keyCenter && savedState.keyCenter.keyList)
+    ? savedState.keyCenter.keyList.filter((item) => !(
+      item && item.id === 1 && item.name === '我的蓝牙主钥匙' && item.owner === '当前账号'
+    )).map(normalizeKeyRecord)
+    : defaults.keyCenter.keyList
+  const savedProtocol = Object.assign({}, savedState.protocolCenter || {})
+  if (savedProtocol.encryptionKeyHex === '00112233445566778899AABBCCDDEEFF') {
+    savedProtocol.encryptionKeyHex = ''
+  }
+  savedProtocol.protocolVersion = 'v1.2'
+  savedProtocol.frameMode = 'simple'
+  savedProtocol.encryptionType = savedProtocol.encryptionType === 1 ? 1 : 0
   return {
     userProfile: normalizeUserProfile(Object.assign({}, defaults.userProfile, savedState.userProfile || {})),
     keyCenter: {
-      keyList: Array.isArray(savedState.keyCenter && savedState.keyCenter.keyList)
-        ? savedState.keyCenter.keyList
-        : defaults.keyCenter.keyList,
+      keyList: savedKeys,
       shareRecords: Array.isArray(savedState.keyCenter && savedState.keyCenter.shareRecords)
-        ? savedState.keyCenter.shareRecords
+        ? normalizeShareRecords(savedState.keyCenter.shareRecords)
         : defaults.keyCenter.shareRecords,
       activityFeed: Array.isArray(savedState.keyCenter && savedState.keyCenter.activityFeed)
         ? savedState.keyCenter.activityFeed
         : defaults.keyCenter.activityFeed,
-      safety: Object.assign({}, defaults.keyCenter.safety, (savedState.keyCenter && savedState.keyCenter.safety) || {})
+      safety: Object.assign({}, defaults.keyCenter.safety, {
+        safeCode: '协议待接入',
+        emergencyMode: false,
+        shareProtection: '协议待接入'
+      })
     },
     sceneCenter: {
       presets: Array.isArray(savedState.sceneCenter && savedState.sceneCenter.presets)
@@ -222,25 +277,34 @@ function mergeAppState(savedState = {}) {
       voiceModuleEnabled: typeof (savedState.sceneCenter && savedState.sceneCenter.voiceModuleEnabled) === 'boolean'
         ? savedState.sceneCenter.voiceModuleEnabled
         : defaults.sceneCenter.voiceModuleEnabled,
-      speakerVolume: typeof (savedState.sceneCenter && savedState.sceneCenter.speakerVolume) === 'number'
-        ? savedState.sceneCenter.speakerVolume
-        : defaults.sceneCenter.speakerVolume,
+      speakerVolume: clampNumber(
+        savedState.sceneCenter && savedState.sceneCenter.speakerVolume,
+        defaults.sceneCenter.speakerVolume,
+        10,
+        100
+      ),
       selectedVoiceTemplateId: (savedState.sceneCenter && savedState.sceneCenter.selectedVoiceTemplateId) || defaults.sceneCenter.selectedVoiceTemplateId,
       customVoiceContent: (savedState.sceneCenter && savedState.sceneCenter.customVoiceContent) || defaults.sceneCenter.customVoiceContent,
       customSoundSlots: normalizeCustomSoundSlots(savedState.sceneCenter && savedState.sceneCenter.customSoundSlots),
       drivingSoundItems: Array.isArray(savedState.sceneCenter && savedState.sceneCenter.drivingSoundItems)
         ? savedState.sceneCenter.drivingSoundItems
         : defaults.sceneCenter.drivingSoundItems,
-      selectedColor: (savedState.sceneCenter && savedState.sceneCenter.selectedColor) || defaults.sceneCenter.selectedColor,
+      selectedColor: defaultAmbientColors.includes(savedState.sceneCenter && savedState.sceneCenter.selectedColor)
+        || /^#[0-9A-Fa-f]{6}$/.test(`${savedState.sceneCenter && savedState.sceneCenter.selectedColor || ''}`)
+        ? savedState.sceneCenter.selectedColor
+        : defaults.sceneCenter.selectedColor,
       customAmbientColor: Object.assign({}, defaults.sceneCenter.customAmbientColor, (savedState.sceneCenter && savedState.sceneCenter.customAmbientColor) || {}),
       ambientEnabled: typeof (savedState.sceneCenter && savedState.sceneCenter.ambientEnabled) === 'boolean'
         ? savedState.sceneCenter.ambientEnabled
         : defaults.sceneCenter.ambientEnabled,
       smartLinkage: mergeSmartLinkageConfig(savedState.sceneCenter && savedState.sceneCenter.smartLinkage),
-      ambientMode: (savedState.sceneCenter && savedState.sceneCenter.ambientMode) || defaults.sceneCenter.ambientMode,
-      ambientBrightness: typeof (savedState.sceneCenter && savedState.sceneCenter.ambientBrightness) === 'number'
-        ? savedState.sceneCenter.ambientBrightness
-        : defaults.sceneCenter.ambientBrightness,
+      ambientMode: normalizeAmbientMode(savedState.sceneCenter && savedState.sceneCenter.ambientMode),
+      ambientBrightness: clampNumber(
+        savedState.sceneCenter && savedState.sceneCenter.ambientBrightness,
+        defaults.sceneCenter.ambientBrightness,
+        10,
+        100
+      ),
       savedColors: Array.isArray(savedState.sceneCenter && savedState.sceneCenter.savedColors)
         ? savedState.sceneCenter.savedColors
         : defaults.sceneCenter.savedColors
@@ -259,7 +323,7 @@ function mergeAppState(savedState = {}) {
         )
       )
     },
-    protocolCenter: Object.assign({}, defaults.protocolCenter, savedState.protocolCenter || {})
+    protocolCenter: Object.assign({}, defaults.protocolCenter, savedProtocol)
   }
 }
 
@@ -315,7 +379,6 @@ App({
     this.bindSystemThemeChange()
 
     ble.setBleConfig(this.globalData.protocolCenter)
-    console.log('BluetoothMini miniapp launched')
   },
 
   onError(err) {
@@ -396,13 +459,13 @@ App({
   },
 
   addKey(key) {
-    const createdKey = Object.assign({
+    const createdKey = normalizeKeyRecord(Object.assign({
       id: Date.now(),
-      name: `临时 BLE 钥匙 ${this.globalData.keyCenter.keyList.length + 1}`,
+      name: `蓝牙钥匙 ${this.globalData.keyCenter.keyList.length + 1}`,
       type: 'BLE',
       owner: '当前账号',
-      status: '待激活'
-    }, key)
+      status: '未激活'
+    }, key), this.globalData.keyCenter.keyList.length)
     this.globalData.keyCenter.keyList = [createdKey, ...this.globalData.keyCenter.keyList]
     this.persistAppState()
     return clone(createdKey)
@@ -416,8 +479,27 @@ App({
     return this.getKeyCenterState()
   },
 
+  updateKeyConfig(id, patch = {}) {
+    let updatedKey = null
+    this.globalData.keyCenter.keyList = this.globalData.keyCenter.keyList.map((item) => {
+      if (`${item.id}` !== `${id}` || item.type !== 'BLE') return item
+      const name = `${patch.name || item.name || ''}`.trim().slice(0, 16) || item.name
+      updatedKey = Object.assign({}, item, {
+        name,
+        deviceId: patch.deviceId !== undefined ? patch.deviceId : item.deviceId,
+        deviceName: patch.deviceName !== undefined ? patch.deviceName : item.deviceName,
+        config: normalizeBleKeyConfig(Object.assign({}, item.config || {}, patch.config || {}))
+      })
+      return updatedKey
+    })
+    if (!updatedKey) return null
+    this.persistAppState()
+    return clone(updatedKey)
+  },
+
   removeKey(id) {
     this.globalData.keyCenter.keyList = this.globalData.keyCenter.keyList.filter((item) => `${item.id}` !== `${id}`)
+    this.globalData.keyCenter.shareRecords = this.globalData.keyCenter.shareRecords.filter((item) => `${item.keyId}` !== `${id}`)
     this.persistAppState()
     return this.getKeyCenterState()
   },
@@ -425,9 +507,16 @@ App({
   createShareRecord(record) {
     const shareItem = Object.assign({
       id: Date.now(),
-      name: '临时钥匙分享',
+      name: '钥匙分享',
+      keyId: '',
+      keyName: '',
       target: '新访客',
-      period: '待生效'
+      period: '今日有效',
+      status: '有效',
+      createdAt: Date.now(),
+      expiresAt: 0,
+      shareToken: '',
+      revokedAt: 0
     }, record)
     this.globalData.keyCenter.shareRecords = [shareItem, ...this.globalData.keyCenter.shareRecords]
     this.persistAppState()

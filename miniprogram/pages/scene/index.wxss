@@ -1128,8 +1128,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  min-height: 156rpx;
-  padding: 22rpx 20rpx;
+  min-height: 120rpx;
+  padding: 18rpx;
   border-radius: 26rpx;
   background: linear-gradient(180deg, #ffffff, #f7faff);
   border: 1rpx solid rgba(230, 235, 245, 0.96);
@@ -1174,7 +1174,7 @@
 
 .color-swatch__name {
   display: block;
-  margin-top: 20rpx;
+  margin-top: 14rpx;
   font-size: 28rpx;
   font-weight: 600;
 }
@@ -1187,25 +1187,35 @@
 }
 
 .linkage-card__title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: flex-start;
+  gap: 18rpx;
 }
 
-.linkage-card__subtitle {
+.linkage-card__title > view:first-child {
+  min-width: 0;
+}
+
+.linkage-card__title .linkage-card__subtitle {
   display: block;
   margin-top: 10rpx;
   color: #7f8ca2;
-  font-size: 24rpx;
+  font-size: 22rpx;
+  line-height: 1.45;
+  text-align: left;
 }
 
 .linkage-count {
-  min-width: 132rpx;
-  padding: 12rpx 18rpx;
+  min-width: 0;
+  padding: 10rpx 16rpx;
   border-radius: 999rpx;
   background: linear-gradient(180deg, #edf3ff, #e2ecff);
   color: #4f6fff;
   font-size: 22rpx;
   font-weight: 700;
   text-align: center;
+  white-space: nowrap;
   box-sizing: border-box;
 }
 
@@ -1288,13 +1298,13 @@
 }
 
 .linkage-rule__accent {
-  min-height: 86rpx;
+  min-height: 52rpx;
   border-radius: 999rpx;
 }
 
 .linkage-rule__title {
   display: block;
-  margin-top: 12rpx;
+  margin-top: 0;
   color: #1f2c45;
   font-size: 32rpx;
   font-weight: 700;
@@ -1561,4 +1571,138 @@
 .theme-dark .hero-brightness,
 .theme-dark .linkage-thresholds {
   border-top-color: rgba(114, 132, 172, 0.16);
+}
+
+/* Dense lighting controls with the color tools kept visually primary. */
+.scene-page .scene-hero {
+  padding: 12rpx 4rpx 20rpx;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.scene-page .hero-capsule,
+.scene-page .hero-brightness,
+.scene-page .custom-color-panel,
+.scene-page .color-card,
+.scene-page .mode-card,
+.scene-page .linkage-card {
+  border-radius: 16rpx;
+  border-color: #E3E8EC;
+  box-shadow: none;
+}
+
+.scene-page .hero-capsule,
+.scene-page .hero-brightness {
+  background: #FFFFFF;
+}
+
+.scene-page .custom-color-panel,
+.scene-page .color-card,
+.scene-page .mode-card,
+.scene-page .linkage-card {
+  margin-top: 16rpx;
+  padding: 22rpx 20rpx;
+  background: #FFFFFF;
+}
+
+.scene-page .color-swatch,
+.scene-page .mode-chip,
+.scene-page .linkage-preview,
+.scene-page .linkage-rule,
+.scene-page .linkage-palette,
+.scene-page .linkage-color-group,
+.scene-page .linkage-threshold__btn {
+  border-radius: 12rpx;
+  box-shadow: none;
+}
+
+.scene-page .color-swatch--custom {
+  border-style: dashed;
+}
+
+.scene-page .color-swatch--custom .color-swatch__dot {
+  box-shadow: 0 0 0 8rpx rgba(116, 184, 255, 0.12);
+}
+
+.scene-page .mode-chip {
+  background: #F4F6F8;
+}
+
+.scene-page .mode-chip--active {
+  background: #EEF4FF;
+  border-color: #9CB9FF;
+  color: #246BFD;
+}
+
+.scene-page .color-picker-popup {
+  border-radius: 16rpx;
+}
+
+.scene-page .color-picker-preview,
+.scene-page .color-picker-section,
+.scene-page .color-picker-hex-input {
+  border-radius: 12rpx;
+}
+
+.scene-page .scene-item__tag,
+.scene-page .color-picker-preview__eyebrow {
+  letter-spacing: 0;
+}
+
+.theme-dark.scene-page .hero-capsule,
+.theme-dark.scene-page .hero-brightness,
+.theme-dark.scene-page .custom-color-panel,
+.theme-dark.scene-page .color-card,
+.theme-dark.scene-page .mode-card,
+.theme-dark.scene-page .linkage-card,
+.theme-dark.scene-page .linkage-preview,
+.theme-dark.scene-page .linkage-rule,
+.theme-dark.scene-page .color-swatch,
+.theme-dark.scene-page .linkage-palette {
+  background: #21262B;
+  border-color: #30363C;
+  box-shadow: none;
+}
+
+/* Make tap targets independent of platform font baselines. */
+.scene-page .color-slider {
+  box-sizing: border-box;
+}
+
+.scene-page .mode-chip,
+.scene-page .custom-color-trigger__action,
+.scene-page .color-picker-section__action,
+.scene-page .linkage-threshold__btn,
+.scene-page .color-picker-popup__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.scene-page .hue-track__rail,
+.scene-page .alpha-track__rail,
+.scene-page .hue-slider__thumb,
+.scene-page .alpha-slider__thumb {
+  pointer-events: none;
+}
+
+@media (max-width: 360px) {
+  .scene-page .mode-grid {
+    gap: 10rpx;
+  }
+
+  .scene-page .mode-chip {
+    min-height: 62rpx;
+    padding: 10rpx 16rpx;
+    font-size: 22rpx;
+  }
+
+  .scene-page .color-picker-popup__footer {
+    gap: 12rpx;
+  }
 }

@@ -54,3 +54,41 @@ describe('scene color math', () => {
     expect(color.blue).toBe(255)
   })
 })
+
+describe('shared configuration normalization', () => {
+  const { normalizeBleKeyConfig, normalizeSmartLinkage } = require('../miniprogram/utils/defaults')
+
+  test('should repair persisted BLE repeat intervals before device sync', () => {
+    expect(normalizeBleKeyConfig({
+      unlockRepeatCount: 2,
+      unlockRepeatIntervalMs: 0,
+      lockRepeatCount: 1,
+      lockRepeatIntervalMs: 50
+    })).toMatchObject({
+      unlockRepeatIntervalMs: 100,
+      lockRepeatIntervalMs: 100
+    })
+  })
+
+  test('should repair persisted ambient linkage colors and speed thresholds', () => {
+    expect(normalizeSmartLinkage({
+      welcome: { enabled: 'yes', color: '冰蓝' },
+      speedAdaptive: {
+        lowSpeed: 170,
+        highSpeed: 20,
+        lowColor: 'bad',
+        highColor: '#ff5b5b',
+        highBrightness: 200
+      }
+    })).toMatchObject({
+      welcome: { enabled: true, color: '#74B8FF' },
+      speedAdaptive: {
+        lowSpeed: 170,
+        highSpeed: 180,
+        lowColor: '#74B8FF',
+        highColor: '#FF5B5B',
+        highBrightness: 100
+      }
+    })
+  })
+})

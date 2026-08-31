@@ -7,7 +7,16 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npx jest --runInBand",
+    "test:service": "npx jest --runInBand __tests__/protocol-simulator-e2e.test.js",
+    "sim:ble:setup": "python3 -m pip install -r tools/requirements-ble-sim.txt",
+    "sim:ble:check": "python3 -m py_compile tools/ble_hardware_simulator.py && npm run test:service",
+    "sim:ble": "python3 tools/ble_hardware_simulator.py",
+    "sim:ble:ui": "python3 tools/ble_hardware_simulator.py",
+    "sim:serial": "python3 tools/ble_serial_responder.py",
+    "sim:serial:check": "python3 tools/ble_serial_responder.py --self-test",
+    "test:serial-responder": "python3 tools/test_serial_responder_integration.py",
+    "test:physical-ble": "python3 tools/test_physical_ble_module.py"
   },
   "repository": {
     "type": "git",

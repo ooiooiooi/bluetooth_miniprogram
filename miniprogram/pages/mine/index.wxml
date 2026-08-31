@@ -6,22 +6,14 @@
       <text class="feedback-banner__title">{{feedback.title}}</text>
       <text class="feedback-banner__detail">{{feedback.detail}}</text>
     </view>
-    <text class="feedback-banner__tag">{{feedback.tone === 'success' ? '回执' : (feedback.tone === 'warn' ? '提醒' : '信息')}}</text>
   </view>
 
   <view class="voice-hero panel page-hero">
-    <text class="page-hero__eyebrow">Voice Module</text>
     <text class="page-hero__title">语音控制</text>
-    <text class="page-hero__desc">管理语音播报、外放音效与模块开关。</text>
     <view class="page-hero__status">
       <view class="badge {{bleConnected ? '' : 'badge--warn'}}">{{connection.stage}}</view>
       <button wx:if="{{!bleConnected}}" class="ghost-button voice-hero__connect-btn" bindtap="openDeviceManager">去连接</button>
-      <button wx:if="{{bleConnected && pendingSync}}" class="ghost-button voice-hero__connect-btn" bindtap="syncToDevice" disabled="{{actionBusy}}">同步到设备</button>
-    </view>
-    <view class="page-hero__meta">
-      <text>{{connection.notify}}</text>
-      <text>{{speaker.status}}</text>
-      <text>附近 {{nearbyDeviceCount}} 个设备</text>
+      <button wx:if="{{bleConnected && pendingSync}}" class="ghost-button voice-hero__connect-btn" bindtap="syncToDevice">同步到设备</button>
     </view>
   </view>
 
@@ -30,26 +22,28 @@
       <text>实时外放</text>
       <text>{{broadcast.activeMode}}</text>
     </view>
-    <view class="list-card__ribbon">
-      <text class="list-card__ribbon-text">当前外放 {{broadcast.currentSound}}</text>
-      <text class="list-card__ribbon-dot"></text>
-    </view>
     <view class="voice-action-grid">
-      <button class="voice-action voice-action--primary" bindtap="startCabinBroadcast" disabled="{{actionBusy}}">
+      <button class="voice-action voice-action--primary" bindtap="startCabinBroadcast">
         <text class="voice-action__title">开始车内喊话</text>
-        <text class="voice-action__desc">打开车内拾音器并实时外放</text>
       </button>
-      <button class="voice-action {{broadcast.karaokeOn ? 'voice-action--active' : ''}}" bindtap="toggleNoMicKaraoke" disabled="{{actionBusy}}">
+      <button class="voice-action {{broadcast.karaokeOn ? 'voice-action--active' : ''}}" bindtap="toggleNoMicKaraoke">
         <text class="voice-action__title">{{broadcast.karaokeOn ? '关闭无麦K歌' : '开启无麦K歌'}}</text>
-        <text class="voice-action__desc">绑定播放器后直接外放伴奏</text>
       </button>
-      <button class="voice-action {{broadcast.musicOutOn ? 'voice-action--active' : ''}}" bindtap="toggleMusicOut" disabled="{{actionBusy}}">
+      <button class="voice-action {{broadcast.musicOutOn ? 'voice-action--active' : ''}}" bindtap="toggleMusicOut">
         <text class="voice-action__title">{{broadcast.musicOutOn ? '关闭音乐外放' : '开启音乐外放'}}</text>
-        <text class="voice-action__desc">同步切换氛围灯到音乐律动</text>
       </button>
-      <button class="voice-action voice-action--ghost" bindtap="stopBroadcast" disabled="{{actionBusy}}">
+      <button class="voice-action voice-action--ghost" bindtap="stopBroadcast">
         <text class="voice-action__title">停止外放</text>
-        <text class="voice-action__desc">关闭当前外放通道并恢复待机</text>
+      </button>
+    </view>
+
+    <view class="player-binding-row">
+      <view class="player-binding-row__copy">
+        <text class="player-binding-row__label">K歌播放器</text>
+        <text class="player-binding-row__value">{{broadcast.playerName}}</text>
+      </view>
+      <button class="ghost-button player-binding-row__button" bindtap="bindKaraokePlayer">
+        {{broadcast.playerName === '未绑定播放器' ? '绑定' : '更换'}}
       </button>
     </view>
 
@@ -59,32 +53,70 @@
         <text class="volume-panel__value">{{speaker.volume}}%</text>
       </view>
       <view class="volume-panel__actions">
-        <button class="ghost-button" data-step="-10" bindtap="adjustSpeakerVolume" disabled="{{actionBusy}}">-10</button>
-        <button class="primary-button" data-step="10" bindtap="adjustSpeakerVolume" disabled="{{actionBusy}}">+10</button>
+        <button class="ghost-button" data-step="-10" bindtap="adjustSpeakerVolume">-10</button>
+        <button class="primary-button" data-step="10" bindtap="adjustSpeakerVolume">+10</button>
       </view>
     </view>
   </view>
 
   <view class="voice-section list-card panel">
-    <view class="section-title">
-      <text>播报模板</text>
-      <text>{{speaker.recent}}</text>
+    <view class="section-title voice-template-heading">
+      <text>播报场景</text>
+      <view class="voice-module-inline" bindtap="toggleVoiceModule">
+        <text>总开关</text>
+        <view class="ui-switch ui-switch--compact {{speaker.moduleEnabled ? 'ui-switch--on' : ''}}"></view>
+      </view>
     </view>
-    <view class="list-card__ribbon">
-      <text class="list-card__ribbon-text">模板切换后会同步写入当前模块</text>
-      <text class="list-card__ribbon-dot"></text>
+    <view class="template-list">
+      <block wx:for="{{voiceTemplates}}" wx:key="id">
+        <view class="template-card {{selectedVoiceTemplateId === item.id ? 'template-card--active' : ''}}">
+          <view class="template-card__main" data-id="{{item.id}}" bindtap="selectVoiceTemplate">
+            <view class="template-card__head">
+              <text class="template-card__title">{{item.name}}</text>
+              <text wx:if="{{selectedVoiceTemplateId === item.id}}" class="template-card__category">正在编辑</text>
+            </view>
+            <text class="template-card__content">{{item.content}}</text>
+            <view class="template-card__meta-row">
+              <text>{{item.category}}</text>
+              <text>音效 · {{item.soundBinding.soundName}}</text>
+            </view>
+          </view>
+
+          <view class="template-card__tools">
+            <view class="template-card__switch" data-id="{{item.id}}" catchtap="toggleTemplateSwitch">
+              <view class="ui-switch ui-switch--compact {{item.enabled ? 'ui-switch--on' : ''}}"></view>
+            </view>
+            <button
+              wx:if="{{item.category === '自定义'}}"
+              class="text-button template-card__remove"
+              data-id="{{item.id}}"
+              catchtap="removeVoiceTemplate"
+            >删除</button>
+          </view>
+        </view>
+      </block>
     </view>
-    <view class="editor-card">
-      <text class="editor-card__label">当前播报内容</text>
+
+    <view class="editor-card template-editor">
+      <view class="template-editor__head">
+        <view>
+          <text class="editor-card__label">当前场景</text>
+          <text class="template-editor__title">{{speaker.recent}}</text>
+        </view>
+        <view class="template-sound-summary__compact">
+          <text>当前音效</text>
+          <text>{{selectedTemplateSound.name}}</text>
+        </view>
+      </view>
+      <text class="editor-card__label editor-card__label--spaced">播报文案</text>
       <textarea
         class="voice-textarea"
         maxlength="{{voiceContentLimit}}"
-        placeholder="输入需要写入控制模块的播报内容"
+        placeholder="输入播报内容"
         value="{{customVoiceContent}}"
         bindinput="updateVoiceContent"
       />
       <view class="form-field__meta">
-        <text>支持门锁、迎宾等播报文案</text>
         <text>{{customVoiceContent.length}} / {{voiceContentLimit}}</text>
       </view>
       <view class="snippet-row">
@@ -92,119 +124,95 @@
           <view class="snippet-chip" data-text="{{item}}" bindtap="insertQuickVoiceSnippet">{{item}}</view>
         </block>
       </view>
-      <view class="editor-card__actions">
-        <button class="ghost-button" bindtap="addVoiceTemplate">保存模板</button>
-        <button class="primary-button" bindtap="pushVoiceContent" disabled="{{actionBusy}}">写入模板</button>
+      <view class="template-rule-actions">
+        <button class="primary-button" bindtap="pushVoiceContent">保存并同步</button>
+        <button class="ghost-button" bindtap="addVoiceTemplate">另存为新场景</button>
       </view>
-    </view>
-
-    <view class="template-rule-panel">
-      <view class="template-sound-summary">
-        <view>
-          <text class="template-sound-summary__label">当前绑定音效</text>
-          <text class="template-sound-summary__value">{{selectedTemplateSound.name}}</text>
-        </view>
-        <view class="badge badge--dim">{{selectedTemplateSound.source === 'custom' ? selectedTemplateSound.status : '预置音色'}}</view>
+      <view class="template-rule-head">
+        <text class="editor-card__label editor-card__label--spaced">触发条件</text>
       </view>
-    </view>
-
-    <view class="template-list">
-      <block wx:for="{{voiceTemplates}}" wx:key="id">
-        <view class="template-card {{selectedVoiceTemplateId === item.id ? 'template-card--active' : ''}}">
-          <view class="template-card__main" data-id="{{item.id}}" bindtap="selectVoiceTemplate">
-            <view class="template-card__head">
-              <text class="template-card__title">{{item.name}}</text>
-              <text class="template-card__category">{{item.category}}</text>
-            </view>
-            <text class="template-card__content">{{item.content}}</text>
-          </view>
-
-          <view class="template-card__switch" data-id="{{item.id}}" catchtap="toggleTemplateSwitch">
-            <view class="ui-switch {{item.enabled ? 'ui-switch--on' : ''}}"></view>
-          </view>
-
-          <button
-            wx:if="{{item.category === '自定义'}}"
-            class="ghost-button template-card__button"
-            data-id="{{item.id}}"
-            catchtap="removeVoiceTemplate"
-          >
-            删除
-          </button>
+      <view class="rule-control-grid">
+        <view
+          wx:for="{{voiceRuleItems}}"
+          wx:key="key"
+          class="rule-control {{voiceRules[item.key] ? 'rule-control--active' : ''}}"
+          data-rule="{{item.key}}"
+          bindtap="toggleVoiceRule"
+        >
+          <text class="rule-control__label">{{item.label}}</text>
+          <view class="ui-switch ui-switch--compact {{voiceRules[item.key] ? 'ui-switch--on' : ''}}"></view>
         </view>
-      </block>
+      </view>
     </view>
   </view>
 
   <view class="voice-section list-card panel">
-    <view class="section-title">
-      <text>音效库与下发</text>
-      <text>{{speaker.moduleEnabled ? '模块已开启' : '模块已关闭'}}</text>
-    </view>
-    <view class="list-card__ribbon">
-      <text class="list-card__ribbon-text">选择模板音效，并支持单独下发到设备</text>
-      <text class="list-card__ribbon-dot"></text>
+    <view class="section-title sound-library-heading">
+      <text>场景音效</text>
+      <text>{{bleConnected ? '车盒在线' : '本地编辑'}}</text>
     </view>
 
-    <view class="sound-block">
-      <view class="sound-block__head">
-        <text class="sound-block__title">预置音效</text>
-        <text class="sound-block__meta">固定音色，可映射快捷键</text>
+    <view class="sound-target">
+      <view class="sound-target__scene">
+        <text class="sound-target__label">应用到</text>
+        <text class="sound-target__name">{{speaker.recent}}</text>
       </view>
-      <block wx:for="{{presetSounds}}" wx:key="id">
-        <view class="sound-card-item {{selectedTemplateSound.source === 'preset' && selectedTemplateSound.id === item.id ? 'sound-card-item--active' : ''}}">
-          <view class="sound-card-item__main" data-id="{{item.id}}" bindtap="playPresetSound">
-            <text class="voice-item__tag">预置音效</text>
-            <text class="sound-card-item__title">{{item.name}}</text>
-            <text class="sound-card-item__desc">{{item.desc}}</text>
-            <text class="sound-card-item__meta">映射：{{item.keyMap}}</text>
-          </view>
-          <view class="sound-card-item__actions sound-card-item__actions--column">
-            <button class="ghost-button sound-card-item__small-button" data-id="{{item.id}}" data-source="preset" bindtap="selectTemplateSound">设为模板</button>
-            <button class="primary-button sound-card-item__small-button" data-id="{{item.id}}" data-source="preset" bindtap="sendSoundToDevice" disabled="{{actionBusy}}">下发音效</button>
-          </view>
-        </view>
-      </block>
+      <view class="sound-target__current">
+        <text>当前音效</text>
+        <text>{{selectedTemplateSound.name}}</text>
+      </view>
     </view>
 
     <view class="sound-block">
       <view class="sound-block__head">
-        <text class="sound-block__title">自定义音效</text>
-        <text class="sound-block__meta">上传后即可外放</text>
+        <text class="sound-block__title">车盒预置</text>
+      </view>
+      <view class="preset-sound-grid">
+        <block wx:for="{{presetSounds}}" wx:key="id">
+          <view class="sound-card-item sound-card-item--preset {{selectedTemplateSound.source === 'preset' && selectedTemplateSound.id === item.id ? 'sound-card-item--active' : ''}}">
+            <view class="sound-card-item__main">
+              <view class="sound-card-item__head">
+                <text class="sound-card-item__title">{{item.name}}</text>
+                <text wx:if="{{selectedTemplateSound.source === 'preset' && selectedTemplateSound.id === item.id}}" class="sound-card-item__state">已应用</text>
+              </view>
+              <text class="sound-card-item__desc">{{item.desc}}</text>
+            </view>
+            <view class="sound-card-item__actions">
+              <button class="ghost-button sound-card-item__small-button" data-id="{{item.id}}" bindtap="playPresetSound">试听</button>
+              <button class="primary-button sound-card-item__small-button" data-id="{{item.id}}" data-source="preset" bindtap="applySoundToCurrentScene">应用</button>
+            </view>
+          </view>
+        </block>
+      </view>
+    </view>
+
+    <view class="sound-block">
+      <view class="sound-block__head">
+        <text class="sound-block__title">我的音效</text>
+        <text class="sound-block__meta">MP3 / WAV / AAC / M4A · 512 KB 内</text>
       </view>
       <block wx:for="{{customSoundSlots}}" wx:key="id">
-        <view class="sound-card-item sound-card-item--stack {{selectedTemplateSound.source === 'custom' && selectedTemplateSound.id === item.id ? 'sound-card-item--active' : ''}}">
+        <view class="sound-card-item sound-card-item--custom {{selectedTemplateSound.source === 'custom' && selectedTemplateSound.id === item.id ? 'sound-card-item--active' : ''}}">
           <view class="sound-card-item__main">
-            <text class="voice-item__tag">自定义音效</text>
-            <text class="sound-card-item__title">{{item.name}}</text>
-            <text class="sound-card-item__desc">{{item.fileName}}</text>
-            <text class="sound-card-item__meta">{{item.status}}</text>
+            <view class="sound-card-item__head">
+              <text class="sound-card-item__title">{{item.name}}</text>
+              <text class="sound-card-item__state {{item.readyOnCurrentDevice ? 'sound-card-item__state--ready' : ''}}">{{item.status}}</text>
+            </view>
+            <text class="sound-card-item__desc sound-card-item__file">{{item.fileName}}</text>
+            <text wx:if="{{item.fileSizeLabel}}" class="sound-card-item__meta">{{item.fileSizeLabel}}</text>
+            <view wx:if="{{item.status === '上传中'}}" class="sound-progress">
+              <view class="sound-progress__track">
+                <view class="sound-progress__bar" style="width: {{item.transferProgress}}%;"></view>
+              </view>
+              <text>{{item.transferProgress}}%</text>
+            </view>
           </view>
           <view class="sound-card-item__actions">
-            <button class="ghost-button sound-card-item__small-button" data-id="{{item.id}}" bindtap="uploadCustomSound">上传音效</button>
-            <button class="ghost-button sound-card-item__small-button" data-id="{{item.id}}" data-source="custom" bindtap="selectTemplateSound">设为模板</button>
-            <button class="primary-button sound-card-item__small-button" data-id="{{item.id}}" data-source="custom" bindtap="sendSoundToDevice" disabled="{{actionBusy}}">下发音效</button>
-            <button class="primary-button sound-card-item__small-button" data-id="{{item.id}}" bindtap="playCustomSound" disabled="{{actionBusy}}">开始外放</button>
+            <button class="ghost-button sound-card-item__small-button" data-id="{{item.id}}" bindtap="chooseCustomSoundFile">{{item.tempFilePath ? '重新选择' : '选择音频'}}</button>
+            <button wx:if="{{item.tempFilePath && !item.readyOnCurrentDevice}}" class="primary-button sound-card-item__small-button" loading="{{item.status === '上传中'}}" disabled="{{item.status === '上传中'}}" data-id="{{item.id}}" bindtap="uploadSoundToDevice">上传到车盒</button>
+            <button wx:if="{{item.readyOnCurrentDevice}}" class="ghost-button sound-card-item__small-button" data-id="{{item.id}}" bindtap="playCustomSound">试听</button>
+            <button wx:if="{{item.readyOnCurrentDevice}}" class="primary-button sound-card-item__small-button" data-id="{{item.id}}" data-source="custom" bindtap="applySoundToCurrentScene">应用</button>
           </view>
-        </view>
-      </block>
-    </view>
-
-    <view class="sound-block">
-      <view class="sound-block__head">
-        <text class="sound-block__title">行车音效</text>
-        <text class="sound-block__meta">由车身信号触发</text>
-      </view>
-      <block wx:for="{{drivingSoundItems}}" wx:key="key">
-        <view class="drive-item">
-          <view class="drive-item__main" data-key="{{item.key}}" bindtap="triggerDrivingSound">
-            <text class="voice-item__tag">车身联动</text>
-            <text class="drive-item__title">{{item.label}}</text>
-            <text class="drive-item__meta">{{item.trigger}}</text>
-          </view>
-          <button class="ghost-button drive-item__button" data-key="{{item.key}}" bindtap="toggleDrivingSound" disabled="{{actionBusy}}">
-            {{item.enabled ? '关闭联动' : '开启联动'}}
-          </button>
         </view>
       </block>
     </view>

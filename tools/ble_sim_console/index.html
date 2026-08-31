@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BLE 测试控制台</title>
+  <style>
+    :root {
+      --bg-base: #0f172a;
+      --bg-panel: #1e293b;
+      --bg-active: #334155;
+      --border: #334155;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+
+      --color-rx: #38bdf8;
+      --color-tx: #34d399;
+      --color-err: #f87171;
+      --color-warn: #fbbf24;
+
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-base);
+      color: var(--text-main);
+      overflow: hidden;
+    }
+
+    /* 顶部：模块选择 */
+    .header {
+      flex: 0 0 auto;
+      padding: 20px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header h1 {
+      margin: 0 0 16px 0;
+      font-size: 20px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .status-badge {
+      font-size: 13px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.1);
+      color: var(--color-tx);
+      font-weight: normal;
+    }
+
+    .module-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 12px;
+    }
+
+    .module-btn {
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 12px;
+      border-radius: var(--radius);
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .module-btn:hover {
+      background: var(--bg-active);
+    }
+
+    .module-btn.active {
+      background: rgba(56, 189, 248, 0.1);
+      border-color: var(--color-rx);
+      color: var(--color-rx);
+    }
+
+    .auth-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 14px;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-base);
+    }
+
+    .auth-copy {
+      min-width: 0;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .auth-copy strong {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--text-main);
+      font-size: 14px;
+    }
+
+    .authorize-btn {
+      flex: 0 0 auto;
+      border: 1px solid rgba(52, 211, 153, 0.55);
+      border-radius: 10px;
+      padding: 10px 16px;
+      background: rgba(52, 211, 153, 0.12);
+      color: var(--color-tx);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .authorize-btn:hover { background: rgba(52, 211, 153, 0.2); }
+    .authorize-btn:disabled { cursor: default; opacity: 0.55; }
+
+    /* 中间：日志区域 */
+    .main {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
+      overflow: hidden;
+    }
+
+    .log-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .log-title {
+      font-size: 14px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .clear-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .clear-btn:hover {
+      color: var(--text-main);
+    }
+
+    .log-container {
+      flex: 1 1 auto;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .log-item {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      animation: fadeIn 0.3s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .log-item.rx { border-left: 3px solid var(--color-rx); }
+    .log-item.tx { border-left: 3px solid var(--color-tx); }
+    .log-item.err { border-left: 3px solid var(--color-err); }
+
+    .log-meta {
+      display: flex;
+      justify-content: space-between;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .log-cmd {
+      font-weight: 600;
+      color: var(--text-main);
+    }
+
+    .rx .log-cmd { color: var(--color-rx); }
+    .tx .log-cmd { color: var(--color-tx); }
+
+    .log-payload {
+      margin: 0;
+      padding: 8px;
+      background: rgba(0,0,0,0.2);
+      border-radius: 4px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: #cbd5e1;
+    }
+
+    /* 底部：回复注入 */
+    .footer {
+      flex: 0 0 auto;
+      padding: 20px;
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+    }
+
+    .footer h3 {
+      margin: 0 0 12px 0;
+      font-size: 14px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .action-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .action-btn {
+      flex: 1 1 auto;
+      background: var(--bg-base);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .action-btn:hover {
+      background: var(--bg-active);
+    }
+
+    .action-btn.active {
+      background: var(--text-main);
+      color: var(--bg-base);
+    }
+
+    .action-btn.danger:hover {
+      border-color: var(--color-err);
+      color: var(--color-err);
+    }
+
+    .action-btn.warn:hover {
+      border-color: var(--color-warn);
+      color: var(--color-warn);
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: var(--text-muted);
+    }
+
+    .toast {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: var(--color-rx);
+      color: var(--bg-base);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.3s;
+      z-index: 1000;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>
+      <span>蓝牙测试控制台</span>
+      <span class="status-badge" id="statusBadge">已连接服务</span>
+    </h1>
+    <div class="module-grid" id="moduleGrid">
+      <!-- 模块按钮由 JS 渲染 -->
+    </div>
+    <div class="auth-toolbar">
+      <div class="auth-copy">
+        <strong id="authState">等待手机连接</strong>
+        <span>配对密钥：A1B2C3D4E5F60718293A4B5C6D7E8F90</span>
+      </div>
+      <button class="authorize-btn" id="authorizeBtn">重开 60 秒配对窗口</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="log-header">
+      <span class="log-title" id="logTitle">接收与回复记录 (全部)</span>
+      <button class="clear-btn" id="clearLogsBtn">清空屏幕</button>
+    </div>
+    <div class="log-container" id="logContainer">
+      <!-- 日志项由 JS 渲染 -->
+      <div class="empty-state">等待手机发起指令...</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <h3>下一次回复模式 (点选后，模拟器会自动给手机回复对应状态)</h3>
+    <div class="action-grid">
+      <button class="action-btn active" data-preset="auto">正常回复 (成功)</button>
+      <button class="action-btn danger" data-preset="unauthorized">回复：未鉴权</button>
+      <button class="action-btn danger" data-preset="securityFailed">回复：安全校验失败</button>
+      <button class="action-btn warn" data-preset="timeout">不回复 (模拟超时)</button>
+      <button class="action-btn warn" data-preset="busy">回复：设备忙碌</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // --- 状态与配置 ---
+    const state = {
+      activeModule: '', // 空表示全部
+      logs: [],
+      mode: 'auto'
+    };
+
+    const modules = [
+      { id: '', name: '全部日志' },
+      { id: 'auth.challenge', name: '发起鉴权 (Challenge)' },
+      { id: 'auth.bind', name: '首绑车盒 (Bind)' },
+      { id: 'auth.login', name: '自动登录 (Login)' },
+      { id: 'proximity.config', name: '蓝牙钥匙配置' },
+      { id: 'vehicle.unlock', name: '开锁' },
+      { id: 'vehicle.lock', name: '闭锁' },
+      { id: 'vehicle.find', name: '寻车' },
+      { id: 'ambient.switch', name: '氛围灯开关' },
+      { id: 'ambient.color', name: '氛围灯颜色' },
+      { id: 'ambient.mode', name: '氛围灯模式' },
+      { id: 'ambient.brightness', name: '氛围灯亮度' },
+      { id: 'ambient.zone', name: '氛围灯分区' },
+      { id: 'ambient.linkage', name: '智能联动设置' },
+      { id: 'voice.module', name: '语音模块开关' },
+      { id: 'speaker.volume', name: '语音音量' },
+      { id: 'voice.rule', name: '触发规则开关' },
+      { id: 'speaker.template', name: '播报模板切换' },
+      { id: 'voice.content', name: '自定义播报文本' },
+      { id: 'speaker.sound', name: '自定义音效下发' },
+      { id: 'speaker.play', name: '实时发起外放/喊话' },
+      { id: 'speaker.stop', name: '停止播放' },
+      { id: 'system.ping', name: '心跳 / 状态同步' }
+    ];
+
+    const els = {
+      moduleGrid: document.getElementById('moduleGrid'),
+      logContainer: document.getElementById('logContainer'),
+      logTitle: document.getElementById('logTitle'),
+      clearLogsBtn: document.getElementById('clearLogsBtn'),
+      actionBtns: document.querySelectorAll('.action-btn'),
+      toast: document.getElementById('toast'),
+      statusBadge: document.getElementById('statusBadge'),
+      authState: document.getElementById('authState'),
+      authorizeBtn: document.getElementById('authorizeBtn')
+    };
+
+    // --- 工具函数 ---
+    function formatTime(ts) {
+      const d = new Date(ts);
+      return `${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}:${d.getSeconds().toString().padStart(2,'0')}.${d.getMilliseconds().toString().padStart(3,'0')}`;
+    }
+
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.add('show');
+      setTimeout(() => els.toast.classList.remove('show'), 2000);
+    }
+
+    async function apiRequest(path, options = {}) {
+      try {
+        const res = await fetch(path, {
+          headers: { 'Content-Type': 'application/json' },
+          ...options
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.json();
+      } catch (err) {
+        els.statusBadge.textContent = '服务离线';
+        els.statusBadge.style.background = 'rgba(248, 113, 113, 0.1)';
+        els.statusBadge.style.color = 'var(--color-err)';
+        throw err;
+      }
+    }
+
+    // --- 渲染逻辑 ---
+    function renderModules() {
+      els.moduleGrid.innerHTML = '';
+      modules.forEach(mod => {
+        const btn = document.createElement('button');
+        btn.className = `module-btn ${state.activeModule === mod.id ? 'active' : ''}`;
+        btn.textContent = mod.name;
+        btn.onclick = () => {
+          state.activeModule = mod.id;
+          els.logTitle.textContent = `接收与回复记录 (${mod.name})`;
+          renderModules();
+          renderLogs();
+        };
+        els.moduleGrid.appendChild(btn);
+      });
+    }
+
+    function renderLogs() {
+      const filtered = state.logs.filter(log => {
+        if (!state.activeModule) return true;
+        return log.command && log.command.startsWith(state.activeModule + '.');
+      });
+
+      if (filtered.length === 0) {
+        els.logContainer.innerHTML = '<div class="empty-state">当前模块暂无记录，请在手机上操作...</div>';
+        return;
+      }
+
+      els.logContainer.innerHTML = '';
+      filtered.forEach(log => {
+        const isRx = log.direction === 'rx';
+        const isErr = log.code !== 0 && log.code !== undefined;
+
+        let typeClass = isRx ? 'rx' : 'tx';
+        if (isErr) typeClass = 'err';
+
+        const div = document.createElement('div');
+        div.className = `log-item ${typeClass}`;
+
+        let payloadStr = '{}';
+        try {
+          // 只展示关键 payload，不展示冗长的 hex
+          const cleanPayload = log.payload || {};
+          payloadStr = Object.keys(cleanPayload).length ? JSON.stringify(cleanPayload, null, 2) : '';
+        } catch(e){}
+
+        div.innerHTML = `
+          <div class="log-meta">
+            <span>${isRx ? '手机 -> 模拟器 (接收指令)' : '模拟器 -> 手机 (回复)'}</span>
+            <span>${formatTime(log.time)}</span>
+          </div>
+          <div class="log-cmd">
+            ${log.command || '未知指令'} ${log.code !== undefined ? `[Code: ${log.code}]` : ''}
+            <span style="font-size:12px;color:var(--color-warn);margin-left:8px;font-weight:normal;background:rgba(251,191,36,0.1);padding:2px 6px;border-radius:4px;">
+              命令字: ${log.commandCode || '--'}
+            </span>
+          </div>
+          ${log.frameHex ? `<div style="font-family:monospace;font-size:12px;color:#64748b;word-break:break-all;background:rgba(0,0,0,0.3);padding:8px;border-radius:4px;border:1px solid #1e293b;">
+            <div style="color:var(--text-main);margin-bottom:4px;font-weight:600;">RAW HEX (空口加密报文)</div>
+            ${log.frameHex}
+          </div>` : ''}
+          ${log.plainPayloadHex ? `<div style="font-family:monospace;font-size:12px;color:#34d399;word-break:break-all;background:rgba(0,0,0,0.3);padding:8px;border-radius:4px;border:1px solid #1e293b;margin-top:4px;">
+            <div style="color:var(--text-main);margin-bottom:4px;font-weight:600;">业务载荷 HEX（解密后）</div>
+            ${log.plainPayloadHex}
+          </div>` : ''}
+          ${payloadStr ? `<pre class="log-payload">/* 业务载荷 JSON (仅供控制台方便阅读) */\n${payloadStr}</pre>` : ''}
+          ${log.note ? `<div style="color:var(--text-muted);font-size:12px;">说明: ${log.note}</div>` : ''}
+        `;
+        els.logContainer.appendChild(div);
+      });
+
+      // 滚动到底部
+      els.logContainer.scrollTop = els.logContainer.scrollHeight;
+    }
+
+    function updateActionButtons(currentMode) {
+      els.actionBtns.forEach(btn => {
+        if (btn.dataset.preset === currentMode) {
+          btn.classList.add('active');
+        } else {
+          btn.classList.remove('active');
+        }
+      });
+    }
+
+    // --- 交互逻辑 ---
+    els.clearLogsBtn.onclick = async () => {
+      await apiRequest('/api/control', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'clearLogs' })
+      });
+      state.logs = [];
+      renderLogs();
+      showToast('屏幕已清空');
+    };
+
+    els.actionBtns.forEach(btn => {
+      btn.onclick = async () => {
+        const mode = btn.dataset.preset;
+        await apiRequest('/api/control', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'setResponseMode', mode })
+        });
+        state.mode = mode;
+        updateActionButtons(mode);
+
+        // 如果不是 auto 模式，同时设置 override 以确保下一次一定生效
+        if (mode !== 'auto') {
+          await apiRequest('/api/control', {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'queueOverride',
+              command: '', // 拦截任意下一条指令
+              code: mode === 'unauthorized' ? 4 : (mode === 'securityFailed' ? 6 : (mode === 'busy' ? 1 : 0)),
+              responseType: 'response',
+              dropResponse: mode === 'timeout',
+              message: mode,
+              payload: {},
+              vehicleDelta: mode.includes('auth') || mode.includes('security') ? { authorization: '未授权' } : {}
+            })
+          });
+        } else {
+           await apiRequest('/api/control', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'clearOverride' })
+          });
+        }
+
+        showToast(`已切换至: ${btn.textContent}`);
+      };
+    });
+
+    els.authorizeBtn.onclick = async () => {
+      els.authorizeBtn.disabled = true;
+      els.authorizeBtn.textContent = '处理中...';
+      try {
+        const result = await apiRequest('/api/control', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'openPairingWindow', resetBinding: true })
+        });
+        els.authState.textContent = '配对窗口已打开（60 秒）';
+        els.authorizeBtn.textContent = '配对窗口已重开';
+        showToast('请在蓝牙钥匙页输入测试密钥完成绑定');
+      } finally {
+        setTimeout(() => {
+          els.authorizeBtn.disabled = false;
+          els.authorizeBtn.textContent = '重开 60 秒配对窗口';
+        }, 1000);
+      }
+    };
+
+    // --- 轮询数据 ---
+    async function poll() {
+      try {
+        const data = await apiRequest('/api/dashboard');
+
+        els.statusBadge.textContent = '服务运行中';
+        els.statusBadge.style.background = 'rgba(52, 211, 153, 0.1)';
+        els.statusBadge.style.color = 'var(--color-tx)';
+
+        // 更新模式按钮
+        if (data.responseMode && data.responseMode.current !== state.mode) {
+          state.mode = data.responseMode.current;
+          updateActionButtons(state.mode);
+        }
+
+        if (data.simulator) {
+          if (data.simulator.authorized) {
+            els.authState.textContent = '设备已绑定并授权';
+          } else if (data.simulator.pairingReady) {
+            els.authState.textContent = `配对窗口已打开（${data.simulator.pairingWindowRemainingSeconds} 秒）`;
+          } else if (data.simulator.bound) {
+            els.authState.textContent = '设备已绑定，等待登录鉴权';
+          } else {
+            els.authState.textContent = '配对窗口已关闭';
+          }
+          if (!els.authorizeBtn.disabled) {
+            els.authorizeBtn.textContent = '重开 60 秒配对窗口';
+          }
+        }
+
+        // 更新日志 (简单判断是否有新日志)
+        const newLogs = data.activityLogs || [];
+        if (newLogs.length !== state.logs.length) {
+           // activityLogs 是最新的在最前面，我们需要反转一下变成聊天记录的顺序
+          state.logs = [...newLogs].reverse();
+          renderLogs();
+        }
+      } catch (e) {
+        // 忽略轮询错误
+      }
+    }
+
+    // 初始化
+    renderModules();
+    poll();
+    setInterval(poll, 1000);
+
+  </script>
+</body>
+</html>
