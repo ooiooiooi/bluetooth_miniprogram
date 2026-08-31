@@ -110,7 +110,7 @@ function processCommandResponseQueue() {
   const item = commandResponseQueue.shift()
   let commandTask
   try {
-    commandTask = sendCommandNow(item.commandKeyOrName, item.payload)
+    commandTask = sendCommandNow(item.commandKeyOrName, item.payload, item.options)
   } catch (error) {
     commandResponseBusy = false
     item.reject(error)
@@ -343,11 +343,11 @@ function hasBindingCredentials() {
   }
 }
 
-function requestAuthChallenge(purpose = 'login') {
+function requestAuthChallenge(purpose = 'login', options = {}) {
   return sendCommand('authChallenge', {
     purpose,
     timestamp: Date.now()
-  }).then((result) => {
+  }, options).then((result) => {
     const payload = (result && result.payload) || {}
     if (!payload.challengeId || !payload.deviceNonce) {
       throw new Error('设备未返回有效鉴权挑战')
@@ -1415,34 +1415,39 @@ function connectDeviceNow(options = {}) {
                 }
               })
             })
-            .then(() => triggerAuthLogin(deviceId))
-            .then((authResult) => {
-              const probeReasons = new Set(['unbound', 'different-device', 'missing-secret'])
-              if (!authResult.authorized && probeReasons.has(authResult.reason)) {
-                return sendCommand('system.ping').then(() => authResult)
-              }
-              return authResult
-            })
-            .then((authResult) => {
+            .then(() => {
               clearReconnectSchedule(true)
-              const authorized = !!(authResult && authResult.authorized)
               appendLog('success', '设备通道建立成功', resolveDeviceLabel(deviceId, name))
               saveLastDevice({
                 deviceId,
                 name: resolveDeviceLabel(deviceId, name)
               })
-              appendLog(
-                authorized ? 'success' : 'info',
-                authorized ? '鉴权通过' : '设备待绑定',
-                authorized ? '已取得设备控制权' : '蓝牙通道已建立，请完成车盒绑定'
-              )
-              startPingTimer()
-              updateVehicleState({}, {
+              updateVehicleState({ authorization: '未授权' }, {
                 type: 'connect',
                 event: 'vehicle.state',
-                message: authorized ? '设备已连接并鉴权' : '设备已连接，等待绑定'
+                message: '蓝牙通道已连接'
               })
               resolve(getBleStatus())
+
+              Promise.resolve()
+                .then(() => triggerAuthLogin(deviceId))
+                .then((authResult) => {
+                  const authorized = !!(authResult && authResult.authorized)
+                  appendLog(
+                    authorized ? 'success' : 'info',
+                    authorized ? '鉴权通过' : '设备待绑定',
+                    authorized ? '已取得设备控制权' : '蓝牙已连接，可继续完成车盒绑定'
+                  )
+                  if (authorized) startPingTimer()
+                  updateVehicleState({}, {
+                    type: 'authorization',
+                    event: 'vehicle.state',
+                    message: authorized ? '设备已连接并鉴权' : '蓝牙已连接，等待绑定'
+                  })
+                })
+                .catch((error) => {
+                  appendLog('warn', '设备协议暂未响应', error && error.message ? error.message : '自动鉴权未完成')
+                })
             })
             .catch((error) => {
               const message = formatBleError(error, '设备连接后初始化失败')
@@ -1503,10 +1508,17 @@ function connectDevice(options = {}) {
 
   if (state.connected) {
     if (deviceId !== state.deviceId) return Promise.reject(new Error('请先断开当前蓝牙设备'))
-    if (isAuthorized()) return Promise.resolve(getBleStatus())
-    clearReconnectSchedule(false)
-    connectingDeviceId = deviceId
-    connectionTask = triggerAuthLogin(deviceId).then(() => getBleStatus())
+    if (!isAuthorized() && hasBindingCredentials()) {
+      Promise.resolve()
+        .then(() => triggerAuthLogin(deviceId))
+        .then((authResult) => {
+          if (authResult && authResult.authorized) startPingTimer()
+        })
+        .catch((error) => {
+          appendLog('warn', '重新鉴权未完成', error && error.message ? error.message : '设备协议暂未响应')
+        })
+    }
+    return Promise.resolve(getBleStatus())
   } else {
     clearReconnectSchedule(false)
     connectingDeviceId = deviceId
@@ -1566,9 +1578,14 @@ function triggerAuthLogin(deviceId) {
     return Promise.resolve({ authorized: false, reason: 'missing-secret' })
   }
 
-  return requestAuthChallenge('login')
+  const keepConnectionOptions = { keepConnectionOnTimeout: true }
+  return requestAuthChallenge('login', keepConnectionOptions)
     .then((challengePayload) => {
-      return sendCommand('authLogin', buildChallengeProofPayload('login', challengePayload, { token, deviceId }))
+      return sendCommand(
+        'authLogin',
+        buildChallengeProofPayload('login', challengePayload, { token, deviceId }),
+        keepConnectionOptions
+      )
     })
     .then((result) => {
       const authorization = result && result.vehicleDelta && result.vehicleDelta.authorization
@@ -1867,7 +1884,7 @@ function getBleStatus() {
   }
 }
 
-function sendCommandNow(commandKeyOrName, payload = {}) {
+function sendCommandNow(commandKeyOrName, payload = {}, options = {}) {
   const meta = getCommandMeta(commandKeyOrName)
   if (!meta) {
     return Promise.reject(new Error(`未知命令: ${String(commandKeyOrName || '')}`))
@@ -1945,9 +1962,14 @@ function sendCommandNow(commandKeyOrName, payload = {}) {
       delete state.pendingCommands[pendingKey]
       const timeoutError = new Error('等待设备回执超时')
       timeoutError.code = 'RESPONSE_TIMEOUT'
-      appendLog('warn', 'RX 超时', `${command}，正在重新连接`)
+      const keepConnection = !!options.keepConnectionOnTimeout
+      appendLog('warn', 'RX 超时', keepConnection ? `${command}，保持蓝牙连接` : `${command}，正在重新连接`)
       pendingRequest.reject(timeoutError)
-      resetProtocolConnection('等待设备回执超时')
+      if (keepConnection) {
+        updateState({ lastError: '设备协议暂未响应' })
+      } else {
+        resetProtocolConnection('等待设备回执超时')
+      }
     }, 3000)
     pendingRequest = {
       resolve,
@@ -2008,7 +2030,7 @@ function sendCommandNow(commandKeyOrName, payload = {}) {
   return task
 }
 
-function sendCommand(commandKeyOrName, payload = {}) {
+function sendCommand(commandKeyOrName, payload = {}, options = {}) {
   const meta = getCommandMeta(commandKeyOrName)
   if (!meta) return Promise.reject(new Error(`未知命令: ${String(commandKeyOrName || '')}`))
   const commandId = meta.name
@@ -2020,7 +2042,7 @@ function sendCommand(commandKeyOrName, payload = {}) {
         commandResponseQueue.splice(existingIndex, 1)
       }
     }
-    commandResponseQueue.push({ commandKeyOrName, payload, commandId, resolve, reject })
+    commandResponseQueue.push({ commandKeyOrName, payload, options, commandId, resolve, reject })
     processCommandResponseQueue()
   })
 }

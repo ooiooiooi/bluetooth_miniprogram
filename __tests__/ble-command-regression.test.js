@@ -390,7 +390,7 @@ describe('ble command regression', () => {
     expect(status.writeChunkSize).toBe(244)
   })
 
-  test('未绑定设备必须完成心跳往返后才算通道建立', async () => {
+  test('未绑定设备建立 GATT 与通知通道后立即算蓝牙连接成功', async () => {
     jest.resetModules()
     jest.useFakeTimers()
     global.wx = createWxBleMock({ autoRespondToPing: false })
@@ -398,15 +398,39 @@ describe('ble command regression', () => {
     await ble.initBle()
 
     const connection = ble.connectDevice({ deviceId: 'device-1', name: 'CBSim' })
-    await jest.advanceTimersByTimeAsync(20)
-    expect(global.wx.__packets.some((item) => item.command === 'system.ping')).toBe(true)
-    await jest.advanceTimersByTimeAsync(3100)
-
-    await expect(connection).rejects.toThrow('等待设备回执超时')
+    await expect(connection).resolves.toMatchObject({ connected: true, notifyEnabled: true })
+    expect(global.wx.__packets.some((item) => item.command === 'system.ping')).toBe(false)
     expect(ble.getBleStatus()).toMatchObject({
-      connected: false,
-      notifyEnabled: false,
-      lastError: '等待设备回执超时'
+      connected: true,
+      notifyEnabled: true,
+      lastError: ''
+    })
+    jest.useRealTimers()
+  })
+
+  test('后台登录超时不应断开已经建立的蓝牙连接', async () => {
+    jest.resetModules()
+    jest.useFakeTimers()
+    global.wx = createWxBleMock({
+      initialStorage: {
+        'bluetoothMini.deviceSecretHex': 'A1B2C3D4E5F60718293A4B5C6D7E8F90',
+        'bluetoothMini.masterToken': 'sim-master-token',
+        'bluetoothMini.boundDeviceId': 'device-1'
+      }
+    })
+    const ble = require('../miniprogram/utils/ble')
+    await ble.initBle()
+
+    await expect(ble.connectDevice({ deviceId: 'device-1', name: 'CBSim' }))
+      .resolves.toMatchObject({ connected: true, notifyEnabled: true })
+    await jest.advanceTimersByTimeAsync(20)
+    expect(global.wx.__packets.some((item) => item.command === 'auth.challenge')).toBe(true)
+
+    await jest.advanceTimersByTimeAsync(3100)
+    expect(ble.getBleStatus()).toMatchObject({
+      connected: true,
+      notifyEnabled: true,
+      lastError: '设备协议暂未响应'
     })
     jest.useRealTimers()
   })
